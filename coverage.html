@@ -1,0 +1,3286 @@
+
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>squirrel: Go Coverage Report</title>
+		<style>
+			body {
+				background: black;
+				color: rgb(80, 80, 80);
+			}
+			body, pre, #legend span {
+				font-family: Menlo, monospace;
+				font-weight: bold;
+			}
+			#topbar {
+				background: black;
+				position: fixed;
+				top: 0; left: 0; right: 0;
+				height: 42px;
+				border-bottom: 1px solid rgb(80, 80, 80);
+			}
+			#content {
+				margin-top: 50px;
+			}
+			#nav, #legend {
+				float: left;
+				margin-left: 10px;
+			}
+			#legend {
+				margin-top: 12px;
+			}
+			#nav {
+				margin-top: 10px;
+			}
+			#legend span {
+				margin: 0 5px;
+			}
+			.cov0 { color: rgb(192, 0, 0) }
+.cov1 { color: rgb(128, 128, 128) }
+.cov2 { color: rgb(116, 140, 131) }
+.cov3 { color: rgb(104, 152, 134) }
+.cov4 { color: rgb(92, 164, 137) }
+.cov5 { color: rgb(80, 176, 140) }
+.cov6 { color: rgb(68, 188, 143) }
+.cov7 { color: rgb(56, 200, 146) }
+.cov8 { color: rgb(44, 212, 149) }
+.cov9 { color: rgb(32, 224, 152) }
+.cov10 { color: rgb(20, 236, 155) }
+
+		</style>
+	</head>
+	<body>
+		<div id="topbar">
+			<div id="nav">
+				<select id="files">
+				
+				<option value="file0">github.com/n-r-w/squirrel/case.go (91.9%)</option>
+				
+				<option value="file1">github.com/n-r-w/squirrel/cte.go (73.0%)</option>
+				
+				<option value="file2">github.com/n-r-w/squirrel/delete.go (92.7%)</option>
+				
+				<option value="file3">github.com/n-r-w/squirrel/expr.go (94.2%)</option>
+				
+				<option value="file4">github.com/n-r-w/squirrel/insert.go (91.8%)</option>
+				
+				<option value="file5">github.com/n-r-w/squirrel/part.go (88.0%)</option>
+				
+				<option value="file6">github.com/n-r-w/squirrel/placeholder.go (79.3%)</option>
+				
+				<option value="file7">github.com/n-r-w/squirrel/select.go (91.2%)</option>
+				
+				<option value="file8">github.com/n-r-w/squirrel/squirrel.go (93.3%)</option>
+				
+				<option value="file9">github.com/n-r-w/squirrel/statement.go (100.0%)</option>
+				
+				<option value="file10">github.com/n-r-w/squirrel/update.go (91.3%)</option>
+				
+				<option value="file11">github.com/n-r-w/squirrel/where.go (100.0%)</option>
+				
+				</select>
+			</div>
+			<div id="legend">
+				<span>not tracked</span>
+			
+				<span class="cov0">not covered</span>
+				<span class="cov8">covered</span>
+			
+			</div>
+		</div>
+		<div id="content">
+		
+		<pre class="file" id="file0" style="display: none">package squirrel
+
+import (
+        "bytes"
+        "errors"
+        "fmt"
+        "reflect"
+        "time"
+
+        "github.com/lann/builder"
+)
+
+func init() <span class="cov8" title="1">{ //nolint:gochecknoinits // required to register CaseBuilder
+        builder.Register(CaseBuilder{}, caseData{}) //nolint:exhaustruct // empty struct is fine
+}</span>
+
+// sqlizerBuffer is a helper that allows to write many Sqlizers one by one
+// without constant checks for errors that may come from Sqlizer.
+type sqlizerBuffer struct {
+        bytes.Buffer
+        args []any
+        err  error
+}
+
+// WriteSql converts Sqlizer to SQL strings and writes it to buffer.
+func (b *sqlizerBuffer) WriteSql(item Sqlizer) <span class="cov8" title="1">{
+        if b.err != nil </span><span class="cov0" title="0">{
+                return
+        }</span>
+
+        <span class="cov8" title="1">var str string
+        var args []any
+        str, args, b.err = nestedToSql(item)
+
+        if b.err != nil </span><span class="cov0" title="0">{
+                return
+        }</span>
+
+        <span class="cov8" title="1">_, _ = b.WriteString(str)
+        _ = b.WriteByte(' ')
+        b.args = append(b.args, args...)</span>
+}
+
+func (b *sqlizerBuffer) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return b.String(), b.args, b.err
+}</span>
+
+// whenPart is a helper structure to describe SQLs "WHEN ... THEN ..." expression.
+type whenPart struct {
+        when Sqlizer
+
+        then      Sqlizer
+        thenValue any
+        nullThen  bool
+}
+
+func newWhenPart(when, then any) whenPart <span class="cov8" title="1">{
+        wp := whenPart{
+                when:      newPart(when),
+                then:      nil,
+                thenValue: nil,
+                nullThen:  false,
+        }
+
+        switch t := then.(type) </span>{
+        case Sqlizer:<span class="cov8" title="1">
+                wp.then = newPart(then)</span>
+        default:<span class="cov8" title="1">
+                if t == nil </span><span class="cov8" title="1">{
+                        wp.nullThen = true
+                }</span> else<span class="cov8" title="1"> {
+                        sqlName, err := sqlTypeNameHelper(reflect.TypeOf(then))
+                        if err != nil </span><span class="cov0" title="0">{
+                                wp.thenValue = t
+                        }</span> else<span class="cov8" title="1"> {
+                                wp.then = newPart(Expr(fmt.Sprintf("CAST(? AS %s)", sqlName), t))
+                        }</span>
+                }
+        }
+
+        <span class="cov8" title="1">return wp</span>
+}
+
+func sqlTypeNameHelper(t reflect.Type) (string, error) <span class="cov8" title="1">{
+        switch t.Kind() </span>{ //nolint:exhaustive // only specific kinds are supported for SQL type names
+        case reflect.Bool:<span class="cov8" title="1">
+                return "boolean", nil</span>
+        case reflect.Int64, reflect.Uint64, reflect.Int, reflect.Uint:<span class="cov8" title="1">
+                return "bigint", nil</span>
+        case reflect.Int32, reflect.Uint32:<span class="cov8" title="1">
+                return "integer", nil</span>
+        case reflect.Int16, reflect.Uint16, reflect.Int8, reflect.Uint8:<span class="cov8" title="1">
+                return "smallint", nil</span>
+        case reflect.Float32, reflect.Float64:<span class="cov8" title="1">
+                return "double precision", nil</span>
+        case reflect.String:<span class="cov8" title="1">
+                return "text", nil</span>
+        case reflect.Struct:<span class="cov8" title="1">
+                if t == reflect.TypeOf(time.Time{}) </span><span class="cov8" title="1">{
+                        return "timestamp with time zone", nil
+                }</span>
+        case reflect.Slice, reflect.Array:<span class="cov8" title="1">
+                sqlType, err := sqlTypeNameHelper(t.Elem())
+                if err != nil </span><span class="cov0" title="0">{
+                        return "", err
+                }</span>
+                <span class="cov8" title="1">return sqlType + "[]", nil</span>
+        }
+
+        <span class="cov8" title="1">return "", fmt.Errorf("unsupported type %s", t.Name())</span>
+}
+
+// caseData holds all the data required to build a CASE SQL construct.
+type caseData struct {
+        What      Sqlizer
+        WhenParts []whenPart
+
+        Else      Sqlizer
+        ElseValue any
+        ElseNull  bool
+}
+
+// ToSql implements Sqlizer.
+func (d *caseData) ToSql() (sqlStr string, args []any, err error) <span class="cov8" title="1">{
+        if len(d.WhenParts) == 0 </span><span class="cov8" title="1">{
+                return "", nil, errors.New("case expression must contain at lease one WHEN clause")
+        }</span>
+
+        <span class="cov8" title="1">sql := sqlizerBuffer{
+                Buffer: bytes.Buffer{},
+                args:   nil,
+                err:    nil,
+        }
+
+        _, _ = sql.WriteString("CASE ")
+        if d.What != nil </span><span class="cov8" title="1">{
+                sql.WriteSql(d.What)
+        }</span>
+
+        <span class="cov8" title="1">for _, p := range d.WhenParts </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString("WHEN ")
+                sql.WriteSql(p.when)
+
+                if p.then == nil &amp;&amp; p.thenValue == nil &amp;&amp; !p.nullThen </span><span class="cov0" title="0">{
+                        return "", nil, errors.New("When clause must have Then part")
+                }</span>
+
+                <span class="cov8" title="1">_, _ = sql.WriteString("THEN ")
+
+                if p.then != nil </span><span class="cov8" title="1">{
+                        sql.WriteSql(p.then)
+                }</span> else<span class="cov8" title="1"> {
+                        _, _ = sql.WriteString(Placeholders(1) + " ")
+                        sql.args = append(sql.args, p.thenValue)
+                }</span>
+        }
+
+        <span class="cov8" title="1">if d.Else != nil || d.ElseValue != nil || d.ElseNull </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString("ELSE ")
+        }</span>
+
+        <span class="cov8" title="1">if d.Else != nil </span><span class="cov8" title="1">{
+                sql.WriteSql(d.Else)
+        }</span> else<span class="cov8" title="1"> if d.ElseValue != nil || d.ElseNull </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString(Placeholders(1) + " ")
+                sql.args = append(sql.args, d.ElseValue)
+        }</span>
+
+        <span class="cov8" title="1">_, _ = sql.WriteString("END")
+
+        return sql.ToSql()</span>
+}
+
+// CaseBuilder builds SQL CASE construct which could be used as parts of queries.
+type CaseBuilder builder.Builder
+
+// ToSql builds the query into a SQL string and bound args.
+func (b CaseBuilder) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        data := builder.GetStruct(b).(caseData)
+        return data.ToSql()
+}</span>
+
+// MustSql builds the query into a SQL string and bound args.
+// It panics if there are any errors.
+func (b CaseBuilder) MustSql() (sql string, args []any) <span class="cov8" title="1">{
+        sql, args, err := b.ToSql()
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+        <span class="cov0" title="0">return sql, args</span>
+}
+
+// what sets optional value for CASE construct "CASE [value] ...".
+func (b CaseBuilder) what(e any) CaseBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "What", newPart(e)).(CaseBuilder)
+}</span>
+
+// When adds "WHEN ... THEN ..." part to CASE construct.
+func (b CaseBuilder) When(when, then any) CaseBuilder <span class="cov8" title="1">{
+        // TODO: performance hint: replace slice of WhenPart with just slice of parts
+        // where even indices of the slice belong to "when"s and odd indices belong to "then"s
+        return builder.Append(b, "WhenParts", newWhenPart(when, then)).(CaseBuilder)
+}</span>
+
+// Else What sets optional "ELSE ..." part for CASE construct.
+func (b CaseBuilder) Else(e any) CaseBuilder <span class="cov8" title="1">{
+        switch e.(type) </span>{
+        case Sqlizer:<span class="cov8" title="1">
+                return builder.Set(b, "Else", newPart(e)).(CaseBuilder)</span>
+        default:<span class="cov8" title="1">
+                if e == nil </span><span class="cov8" title="1">{
+                        return builder.Set(b, "ElseNull", true).(CaseBuilder)
+                }</span>
+                <span class="cov8" title="1">return builder.Set(b, "ElseValue", e).(CaseBuilder)</span>
+        }
+}
+</pre>
+		
+		<pre class="file" id="file1" style="display: none">package squirrel
+
+import (
+        "bytes"
+        "errors"
+
+        "github.com/lann/builder"
+)
+
+// Common Table Expressions helper
+// e.g.
+// WITH cte AS (
+// ...
+// ), cte_2 AS (
+// ...
+// )
+// SELECT ... FROM cte ... cte_2;
+
+type commonTableExpressionsData struct {
+        PlaceholderFormat PlaceholderFormat
+        Recursive         bool
+        CurrentCteName    string
+        Ctes              []Sqlizer
+        Statement         Sqlizer
+}
+
+func (d *commonTableExpressionsData) toSql() (sqlStr string, args []any, err error) <span class="cov8" title="1">{
+        if len(d.Ctes) == 0 </span><span class="cov0" title="0">{
+                err = errors.New("common table expressions statements must have at least one label and subquery")
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">if d.Statement == nil </span><span class="cov0" title="0">{
+                err = errors.New(
+                        "common table expressions must one of the following final statement: " +
+                                "(select, insert, replace, update, delete)",
+                )
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">sql := &amp;bytes.Buffer{}
+
+        _, _ = sql.WriteString("WITH ")
+        if d.Recursive </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString("RECURSIVE ")
+        }</span>
+
+        <span class="cov8" title="1">args, err = appendToSql(d.Ctes, sql, ", ", args)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">_, _ = sql.WriteString(" ")
+        args, err = appendToSql([]Sqlizer{d.Statement}, sql, "", args)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">sqlStr, err = d.PlaceholderFormat.ReplacePlaceholders(sql.String())
+        return sqlStr, args, err</span>
+}
+
+func (d *commonTableExpressionsData) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return d.toSql()
+}</span>
+
+// Builder
+
+// CommonTableExpressionsBuilder builds CTE (Common Table Expressions) SQL statements.
+type CommonTableExpressionsBuilder builder.Builder
+
+func init() <span class="cov8" title="1">{ //nolint:gochecknoinits // required to register CommonTableExpressionsBuilder
+        //nolint:exhaustruct // empty struct is fine
+        builder.Register(CommonTableExpressionsBuilder{}, commonTableExpressionsData{})
+}</span>
+
+// Format methods
+
+// PlaceholderFormat sets PlaceholderFormat (e.g. Question or Dollar) for the
+// query.
+func (b CommonTableExpressionsBuilder) PlaceholderFormat(f PlaceholderFormat) CommonTableExpressionsBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "PlaceholderFormat", f).(CommonTableExpressionsBuilder)
+}</span>
+
+// SQL methods
+
+// ToSql builds the query into a SQL string and bound args.
+func (b CommonTableExpressionsBuilder) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        data := builder.GetStruct(b).(commonTableExpressionsData)
+        return data.ToSql()
+}</span>
+
+// MustSql builds the query into a SQL string and bound args.
+// It panics if there are any errors.
+func (b CommonTableExpressionsBuilder) MustSql() (sql string, args []any) <span class="cov0" title="0">{
+        sql, args, err := b.ToSql()
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+        <span class="cov0" title="0">return sql, args</span>
+}
+
+func (b CommonTableExpressionsBuilder) Recursive(recursive bool) CommonTableExpressionsBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "Recursive", recursive).(CommonTableExpressionsBuilder)
+}</span>
+
+// Cte starts a new cte.
+func (b CommonTableExpressionsBuilder) Cte(cte string) CommonTableExpressionsBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "CurrentCteName", cte).(CommonTableExpressionsBuilder)
+}</span>
+
+// As sets the expression for the Cte.
+func (b CommonTableExpressionsBuilder) As(as SelectBuilder) CommonTableExpressionsBuilder <span class="cov8" title="1">{
+        data := builder.GetStruct(b).(commonTableExpressionsData)
+        return builder.Append(b, "Ctes", cteExpr{as, data.CurrentCteName}).(CommonTableExpressionsBuilder)
+}</span>
+
+// Select finalizes the CommonTableExpressionsBuilder with a SELECT.
+func (b CommonTableExpressionsBuilder) Select(statement SelectBuilder) CommonTableExpressionsBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "Statement", statement).(CommonTableExpressionsBuilder)
+}</span>
+
+// Insert finalizes the CommonTableExpressionsBuilder with an INSERT.
+func (b CommonTableExpressionsBuilder) Insert(statement InsertBuilder) CommonTableExpressionsBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "Statement", statement).(CommonTableExpressionsBuilder)
+}</span>
+
+// Replace finalizes the CommonTableExpressionsBuilder with a REPLACE.
+func (b CommonTableExpressionsBuilder) Replace(statement InsertBuilder) CommonTableExpressionsBuilder <span class="cov8" title="1">{
+        return b.Insert(statement)
+}</span>
+
+// Update finalizes the CommonTableExpressionsBuilder with an UPDATE.
+func (b CommonTableExpressionsBuilder) Update(statement UpdateBuilder) CommonTableExpressionsBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "Statement", statement).(CommonTableExpressionsBuilder)
+}</span>
+
+// Delete finalizes the CommonTableExpressionsBuilder with a DELETE.
+func (b CommonTableExpressionsBuilder) Delete(statement DeleteBuilder) CommonTableExpressionsBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "Statement", statement).(CommonTableExpressionsBuilder)
+}</span>
+</pre>
+		
+		<pre class="file" id="file2" style="display: none">package squirrel
+
+import (
+        "bytes"
+        "errors"
+        "strconv"
+        "strings"
+
+        "github.com/lann/builder"
+)
+
+type deleteData struct {
+        PlaceholderFormat PlaceholderFormat
+        Prefixes          []Sqlizer
+        From              string
+        WhereParts        []Sqlizer
+        OrderBys          []string
+        Limit             string
+        Offset            string
+        Suffixes          []Sqlizer
+}
+
+func (d *deleteData) toSqlRaw() (sqlStr string, args []any, err error) <span class="cov8" title="1">{
+        if d.From == "" </span><span class="cov8" title="1">{
+                err = errors.New("delete statements must specify a From table")
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">sql := &amp;bytes.Buffer{}
+
+        if len(d.Prefixes) &gt; 0 </span><span class="cov8" title="1">{
+                args, err = appendToSql(d.Prefixes, sql, " ", args)
+                if err != nil </span><span class="cov0" title="0">{
+                        return "", nil, err
+                }</span>
+
+                <span class="cov8" title="1">_, _ = sql.WriteString(" ")</span>
+        }
+
+        <span class="cov8" title="1">_, _ = sql.WriteString("DELETE FROM ")
+        _, _ = sql.WriteString(d.From)
+
+        if len(d.WhereParts) &gt; 0 </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString(" WHERE ")
+                args, err = appendToSql(d.WhereParts, sql, " AND ", args)
+                if err != nil </span><span class="cov0" title="0">{
+                        return "", nil, err
+                }</span>
+        }
+
+        <span class="cov8" title="1">if len(d.OrderBys) &gt; 0 </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString(" ORDER BY ")
+                _, _ = sql.WriteString(strings.Join(d.OrderBys, ", "))
+        }</span>
+
+        <span class="cov8" title="1">if d.Limit != "" </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString(" LIMIT ")
+                _, _ = sql.WriteString(d.Limit)
+        }</span>
+
+        <span class="cov8" title="1">if d.Offset != "" </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString(" OFFSET ")
+                _, _ = sql.WriteString(d.Offset)
+        }</span>
+
+        <span class="cov8" title="1">if len(d.Suffixes) &gt; 0 </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString(" ")
+                args, err = appendToSql(d.Suffixes, sql, " ", args)
+                if err != nil </span><span class="cov0" title="0">{
+                        return "", nil, err
+                }</span>
+        }
+
+        <span class="cov8" title="1">return sql.String(), args, nil</span>
+}
+
+func (d *deleteData) ToSql() (sqlStr string, args []any, err error) <span class="cov8" title="1">{
+        s, a, e := d.toSqlRaw()
+        if e != nil </span><span class="cov8" title="1">{
+                return "", nil, e
+        }</span>
+        <span class="cov8" title="1">sqlStr, err = d.PlaceholderFormat.ReplacePlaceholders(s)
+        return sqlStr, a, err</span>
+}
+
+// Builder
+
+// DeleteBuilder builds SQL DELETE statements.
+type DeleteBuilder builder.Builder
+
+func init() <span class="cov8" title="1">{ //nolint:gochecknoinits // required to register DeleteBuilder
+        builder.Register(DeleteBuilder{}, deleteData{}) //nolint:exhaustruct // empty struct is fine
+}</span>
+
+// Format methods
+
+// PlaceholderFormat sets PlaceholderFormat (e.g. Question or Dollar) for the
+// query.
+func (b DeleteBuilder) PlaceholderFormat(f PlaceholderFormat) DeleteBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "PlaceholderFormat", f).(DeleteBuilder)
+}</span>
+
+// SQL methods
+
+// ToSql builds the query into a SQL string and bound args.
+func (b DeleteBuilder) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        data := builder.GetStruct(b).(deleteData)
+        return data.ToSql()
+}</span>
+
+// MustSql builds the query into a SQL string and bound args.
+// It panics if there are any errors.
+func (b DeleteBuilder) MustSql() (sql string, args []any) <span class="cov8" title="1">{
+        sql, args, err := b.ToSql()
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+        <span class="cov0" title="0">return sql, args</span>
+}
+
+// Prefix adds an expression to the beginning of the query.
+func (b DeleteBuilder) Prefix(sql string, args ...any) DeleteBuilder <span class="cov8" title="1">{
+        return b.PrefixExpr(Expr(sql, args...))
+}</span>
+
+// PrefixExpr adds an expression to the very beginning of the query.
+func (b DeleteBuilder) PrefixExpr(e Sqlizer) DeleteBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "Prefixes", e).(DeleteBuilder)
+}</span>
+
+// From sets the table to be deleted from.
+func (b DeleteBuilder) From(from string) DeleteBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "From", from).(DeleteBuilder)
+}</span>
+
+// Where adds WHERE expressions to the query.
+//
+// See SelectBuilder.Where for more information.
+func (b DeleteBuilder) Where(pred any, args ...any) DeleteBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "WhereParts", newWherePart(pred, args...)).(DeleteBuilder)
+}</span>
+
+// OrderBy adds ORDER BY expressions to the query.
+func (b DeleteBuilder) OrderBy(orderBys ...string) DeleteBuilder <span class="cov8" title="1">{
+        return builder.Extend(b, "OrderBys", orderBys).(DeleteBuilder)
+}</span>
+
+// Limit sets a LIMIT clause on the query.
+func (b DeleteBuilder) Limit(limit uint64) DeleteBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "Limit", strconv.FormatUint(limit, 10)).(DeleteBuilder)
+}</span>
+
+// Offset sets a OFFSET clause on the query.
+func (b DeleteBuilder) Offset(offset uint64) DeleteBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "Offset", strconv.FormatUint(offset, 10)).(DeleteBuilder)
+}</span>
+
+// toSqlRaw builds SQL with raw placeholders ("?") without applying PlaceholderFormat.
+func (b DeleteBuilder) toSqlRaw() (sql string, args []any, err error) <span class="cov8" title="1">{
+        data := builder.GetStruct(b).(deleteData)
+        return data.toSqlRaw()
+}</span>
+
+// Suffix adds an expression to the end of the query.
+func (b DeleteBuilder) Suffix(sql string, args ...any) DeleteBuilder <span class="cov8" title="1">{
+        return b.SuffixExpr(Expr(sql, args...))
+}</span>
+
+// SuffixExpr adds an expression to the end of the query.
+func (b DeleteBuilder) SuffixExpr(e Sqlizer) DeleteBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "Suffixes", e).(DeleteBuilder)
+}</span>
+</pre>
+		
+		<pre class="file" id="file3" style="display: none">package squirrel
+
+import (
+        "bytes"
+        "database/sql/driver"
+        "errors"
+        "fmt"
+        "reflect"
+        "sort"
+        "strings"
+)
+
+const (
+        // Portable true/false literals.
+        sqlTrue  = "(1=1)"
+        sqlFalse = "(1=0)"
+)
+
+type expr struct {
+        sql  string
+        args []any
+}
+
+// Expr builds an expression from a SQL fragment and arguments.
+//
+// Ex:
+//
+//        Expr("FROM_UNIXTIME(?)", t)
+func Expr(sql string, args ...any) Sqlizer <span class="cov8" title="1">{
+        return expr{sql: sql, args: args}
+}</span>
+
+func (e expr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        simple := true
+        for _, arg := range e.args </span><span class="cov8" title="1">{
+                if _, ok := arg.(Sqlizer); ok </span><span class="cov8" title="1">{
+                        simple = false
+                }</span>
+                <span class="cov8" title="1">if isListType(arg) </span><span class="cov8" title="1">{
+                        simple = false
+                }</span>
+        }
+        <span class="cov8" title="1">if simple </span><span class="cov8" title="1">{
+                return e.sql, e.args, nil
+        }</span>
+
+        <span class="cov8" title="1">buf := &amp;bytes.Buffer{}
+        ap := e.args
+        sp := e.sql
+
+        var isql string
+        var iargs []any
+
+        for err == nil &amp;&amp; len(ap) &gt; 0 &amp;&amp; sp != "" </span><span class="cov8" title="1">{
+                i := strings.Index(sp, "?")
+                if i &lt; 0 </span><span class="cov8" title="1">{
+                        // no more placeholders
+                        break</span>
+                }
+                <span class="cov8" title="1">if len(sp) &gt; i+1 &amp;&amp; sp[i+1:i+2] == "?" </span><span class="cov8" title="1">{
+                        // escaped "??"; append it and step past
+                        buf.WriteString(sp[:i+2])
+                        sp = sp[i+2:]
+                        continue</span>
+                }
+
+                <span class="cov8" title="1">if as, ok := ap[0].(Sqlizer); ok </span><span class="cov8" title="1">{
+                        // sqlizer argument; expand it and append the result
+                        isql, iargs, err = nestedToSql(as)
+                        buf.WriteString(sp[:i])
+                        buf.WriteString(isql)
+                        args = append(args, iargs...)
+                }</span> else<span class="cov8" title="1"> {
+                        // normal argument; append it and the placeholder
+                        buf.WriteString(sp[:i+1])
+                        args = append(args, ap[0])
+                }</span>
+
+                // step past the argument and placeholder
+                <span class="cov8" title="1">ap = ap[1:]
+                sp = sp[i+1:]</span>
+        }
+
+        // append the remaining sql and arguments
+        <span class="cov8" title="1">buf.WriteString(sp)
+        return buf.String(), append(args, ap...), err</span>
+}
+
+type concatExpr []any
+
+func (ce concatExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        for _, part := range ce </span><span class="cov8" title="1">{
+                switch p := part.(type) </span>{
+                case string:<span class="cov8" title="1">
+                        sql += p</span>
+                case Sqlizer:<span class="cov8" title="1">
+                        pSql, pArgs, err := nestedToSql(p)
+                        if err != nil </span><span class="cov0" title="0">{
+                                return "", nil, err
+                        }</span>
+                        <span class="cov8" title="1">sql += pSql
+                        args = append(args, pArgs...)</span>
+                default:<span class="cov8" title="1">
+                        return "", nil, fmt.Errorf("%#v is not a string or Sqlizer", part)</span>
+                }
+        }
+        <span class="cov8" title="1">return</span>
+}
+
+// ConcatExpr builds an expression by concatenating strings and other expressions.
+//
+// Ex:
+//
+//        name_expr := Expr("CONCAT(?, ' ', ?)", firstName, lastName)
+//        ConcatExpr("COALESCE(full_name,", name_expr, ")")
+func ConcatExpr(parts ...any) concatExpr <span class="cov8" title="1">{
+        return concatExpr(parts)
+}</span>
+
+// aliasExpr helps to alias part of SQL query generated with underlying "expr".
+type aliasExpr struct {
+        expr  Sqlizer
+        alias string
+}
+
+// Alias allows to define alias for column in SelectBuilder. Useful when column is
+// defined as complex expression like IF or CASE
+// Ex:
+//
+//        .Column(Alias(caseStmt, "case_column"))
+func Alias(e Sqlizer, a string) aliasExpr <span class="cov8" title="1">{
+        return aliasExpr{e, a}
+}</span>
+
+func (e aliasExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("(%s) AS %s", sql, e.alias)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// Eq is syntactic sugar for use with Where/Having/Set methods.
+type Eq map[string]any
+
+type eqOperators struct {
+        equal   string
+        in      string
+        null    string
+        inEmpty string
+}
+
+func getEqOperators(useNotOpr bool) eqOperators <span class="cov8" title="1">{
+        if useNotOpr </span><span class="cov8" title="1">{
+                return eqOperators{
+                        equal:   "&lt;&gt;",
+                        in:      "NOT IN",
+                        null:    "IS NOT",
+                        inEmpty: sqlTrue,
+                }
+        }</span>
+        <span class="cov8" title="1">return eqOperators{
+                equal:   "=",
+                in:      "IN",
+                null:    "IS",
+                inEmpty: sqlFalse,
+        }</span>
+}
+
+func unwrapValue(val any) (any, error) <span class="cov8" title="1">{
+        if v, ok := val.(driver.Valuer); ok </span><span class="cov8" title="1">{
+                return v.Value()
+        }</span>
+        <span class="cov8" title="1">return val, nil</span>
+}
+
+func dereferencePointer(val any) any <span class="cov8" title="1">{
+        r := reflect.ValueOf(val)
+        if r.Kind() == reflect.Ptr </span><span class="cov8" title="1">{
+                if r.IsNil() </span><span class="cov8" title="1">{
+                        return nil
+                }</span>
+                <span class="cov8" title="1">return r.Elem().Interface()</span>
+        }
+        <span class="cov8" title="1">return val</span>
+}
+
+func buildListExpr(key string, val any, ops eqOperators, args []any) (sql string, result []any) <span class="cov8" title="1">{
+        valVal := reflect.ValueOf(val)
+        if valVal.Len() == 0 </span><span class="cov8" title="1">{
+                if args == nil </span><span class="cov8" title="1">{
+                        args = []any{}
+                }</span>
+                <span class="cov8" title="1">return ops.inEmpty, args</span>
+        }
+
+        <span class="cov8" title="1">for i := 0; i &lt; valVal.Len(); i++ </span><span class="cov8" title="1">{
+                args = append(args, valVal.Index(i).Interface())
+        }</span>
+        <span class="cov8" title="1">return fmt.Sprintf("%s %s (%s)", key, ops.in, Placeholders(valVal.Len())), args</span>
+}
+
+func buildSubqueryExpr(
+        key string, sb SelectBuilder, ops eqOperators, args []any,
+) (sql string, result []any, err error) <span class="cov8" title="1">{
+        subSql, subArgs, err := sb.toSqlRaw()
+        if err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+        <span class="cov8" title="1">return fmt.Sprintf("%s %s (%s)", key, ops.in, subSql), append(args, subArgs...), nil</span>
+}
+
+func buildEqExpr(key string, val any, ops eqOperators, args []any) (sql string, result []any, err error) <span class="cov8" title="1">{
+        if val == nil </span><span class="cov8" title="1">{
+                return fmt.Sprintf("%s %s NULL", key, ops.null), args, nil
+        }</span>
+
+        <span class="cov8" title="1">if isListType(val) </span><span class="cov8" title="1">{
+                expr, newArgs := buildListExpr(key, val, ops, args)
+                return expr, newArgs, nil
+        }</span>
+
+        <span class="cov8" title="1">if sb, ok := val.(SelectBuilder); ok </span><span class="cov8" title="1">{
+                return buildSubqueryExpr(key, sb, ops, args)
+        }</span>
+
+        <span class="cov8" title="1">return fmt.Sprintf("%s %s ?", key, ops.equal), append(args, val), nil</span>
+}
+
+func (eq Eq) toSQL(useNotOpr bool) (sql string, args []any, err error) <span class="cov8" title="1">{
+        if len(eq) == 0 </span><span class="cov8" title="1">{
+                return sqlTrue, args, nil
+        }</span>
+
+        <span class="cov8" title="1">ops := getEqOperators(useNotOpr)
+        exprs := make([]string, 0, len(eq))
+        sortedKeys := getSortedKeys(eq)
+
+        for _, key := range sortedKeys </span><span class="cov8" title="1">{
+                val := eq[key]
+
+                val, err = unwrapValue(val)
+                if err != nil </span><span class="cov0" title="0">{
+                        return "", nil, err
+                }</span>
+
+                <span class="cov8" title="1">val = dereferencePointer(val)
+
+                var expr1 string
+                expr1, args, err = buildEqExpr(key, val, ops, args)
+                if err != nil </span><span class="cov0" title="0">{
+                        return "", nil, err
+                }</span>
+
+                <span class="cov8" title="1">exprs = append(exprs, expr1)</span>
+        }
+
+        <span class="cov8" title="1">return strings.Join(exprs, " AND "), args, nil</span>
+}
+
+func (eq Eq) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return eq.toSQL(false)
+}</span>
+
+// NotEq is syntactic sugar for use with Where/Having/Set methods.
+// Ex:
+//
+//        .Where(NotEq{"id": 1}) == "id &lt;&gt; 1"
+type NotEq Eq
+
+func (neq NotEq) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return Eq(neq).toSQL(true)
+}</span>
+
+// Like is syntactic sugar for use with LIKE conditions.
+// Ex:
+//
+//        .Where(Like{"name": "%irrel"})
+type Like map[string]any
+
+func (lk Like) toSql(opr string) (sql string, args []any, err error) <span class="cov8" title="1">{
+        exprs := make([]string, 0, len(lk))
+        for key, val := range lk </span><span class="cov8" title="1">{
+                var expr1 string
+
+                if v, ok := val.(driver.Valuer); ok </span><span class="cov0" title="0">{
+                        if val, err = v.Value(); err != nil </span><span class="cov0" title="0">{
+                                return
+                        }</span>
+                }
+
+                <span class="cov8" title="1">if val == nil </span><span class="cov0" title="0">{
+                        err = errors.New("cannot use null with like operators")
+                        return
+                }</span> else<span class="cov8" title="1"> {
+                        if isListType(val) </span><span class="cov0" title="0">{
+                                err = errors.New("cannot use array or slice with like operators")
+                                return
+                        }</span> else<span class="cov8" title="1"> {
+                                expr1 = fmt.Sprintf("%s %s ?", key, opr)
+                                args = append(args, val)
+                        }</span>
+                }
+                <span class="cov8" title="1">exprs = append(exprs, expr1)</span>
+        }
+        <span class="cov8" title="1">sql = strings.Join(exprs, " AND ")
+        return</span>
+}
+
+func (lk Like) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return lk.toSql("LIKE")
+}</span>
+
+// NotLike is syntactic sugar for use with LIKE conditions.
+// Ex:
+//
+//        .Where(NotLike{"name": "%irrel"})
+type NotLike Like
+
+func (nlk NotLike) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return Like(nlk).toSql("NOT LIKE")
+}</span>
+
+// ILike is syntactic sugar for use with ILIKE conditions.
+// Ex:
+//
+//        .Where(ILike{"name": "sq%"})
+type ILike Like
+
+func (ilk ILike) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return Like(ilk).toSql("ILIKE")
+}</span>
+
+// NotILike is syntactic sugar for use with ILIKE conditions.
+// Ex:
+//
+//        .Where(NotILike{"name": "sq%"})
+type NotILike Like
+
+func (nilk NotILike) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return Like(nilk).toSql("NOT ILIKE")
+}</span>
+
+// Lt is syntactic sugar for use with Where/Having/Set methods.
+// Ex:
+//
+//        .Where(Lt{"id": 1})
+type Lt map[string]any
+
+func (lt Lt) toSql(opposite, orEq bool) (sql string, args []any, err error) <span class="cov8" title="1">{
+        var (
+                exprs = make([]string, 0, len(lt))
+                opr   = "&lt;"
+        )
+
+        if opposite </span><span class="cov8" title="1">{
+                opr = "&gt;"
+        }</span>
+
+        <span class="cov8" title="1">if orEq </span><span class="cov8" title="1">{
+                opr = fmt.Sprintf("%s%s", opr, "=")
+        }</span>
+
+        <span class="cov8" title="1">sortedKeys := getSortedKeys(lt)
+        for _, key := range sortedKeys </span><span class="cov8" title="1">{
+                var expr1 string
+                val := lt[key]
+
+                if v, ok := val.(driver.Valuer); ok </span><span class="cov0" title="0">{
+                        if val, err = v.Value(); err != nil </span><span class="cov0" title="0">{
+                                return "", nil, err
+                        }</span>
+                }
+
+                <span class="cov8" title="1">if val == nil </span><span class="cov8" title="1">{
+                        err = errors.New("cannot use null with less than or greater than operators")
+                        return "", nil, err
+                }</span>
+                <span class="cov8" title="1">if isListType(val) </span><span class="cov0" title="0">{
+                        err = errors.New("cannot use array or slice with less than or greater than operators")
+                        return "", nil, err
+                }</span>
+                <span class="cov8" title="1">expr1 = fmt.Sprintf("%s %s ?", key, opr)
+                args = append(args, val)
+
+                exprs = append(exprs, expr1)</span>
+        }
+        <span class="cov8" title="1">sql = strings.Join(exprs, " AND ")
+        return sql, args, nil</span>
+}
+
+func (lt Lt) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return lt.toSql(false, false)
+}</span>
+
+// LtOrEq is syntactic sugar for use with Where/Having/Set methods.
+// Ex:
+//
+//        .Where(LtOrEq{"id": 1}) == "id &lt;= 1"
+type LtOrEq Lt
+
+func (ltOrEq LtOrEq) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return Lt(ltOrEq).toSql(false, true)
+}</span>
+
+// Gt is syntactic sugar for use with Where/Having/Set methods.
+// Ex:
+//
+//        .Where(Gt{"id": 1}) == "id &gt; 1"
+type Gt Lt
+
+func (gt Gt) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return Lt(gt).toSql(true, false)
+}</span>
+
+// GtOrEq is syntactic sugar for use with Where/Having/Set methods.
+// Ex:
+//
+//        .Where(GtOrEq{"id": 1}) == "id &gt;= 1"
+type GtOrEq Lt
+
+func (gtOrEq GtOrEq) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return Lt(gtOrEq).toSql(true, true)
+}</span>
+
+type conj []Sqlizer
+
+func (c conj) join(sep, defaultExpr string) (sql string, args []any, err error) <span class="cov8" title="1">{
+        if len(c) == 0 </span><span class="cov8" title="1">{
+                return defaultExpr, []any{}, nil
+        }</span>
+        <span class="cov8" title="1">var sqlParts []string
+        for _, sqlizer := range c </span><span class="cov8" title="1">{
+                partSQL, partArgs, err := nestedToSql(sqlizer)
+                if err != nil </span><span class="cov0" title="0">{
+                        return "", nil, err
+                }</span>
+                <span class="cov8" title="1">if partSQL != "" </span><span class="cov8" title="1">{
+                        sqlParts = append(sqlParts, partSQL)
+                        args = append(args, partArgs...)
+                }</span>
+        }
+        <span class="cov8" title="1">if len(sqlParts) &gt; 0 </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("(%s)", strings.Join(sqlParts, sep))
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// And conjunction Sqlizers.
+type And conj
+
+func (a And) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return conj(a).join(" AND ", sqlTrue)
+}</span>
+
+// Or conjunction Sqlizers.
+type Or conj
+
+func (o Or) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return conj(o).join(" OR ", sqlFalse)
+}</span>
+
+func getSortedKeys(exp map[string]any) []string <span class="cov8" title="1">{
+        sortedKeys := make([]string, 0, len(exp))
+        for k := range exp </span><span class="cov8" title="1">{
+                sortedKeys = append(sortedKeys, k)
+        }</span>
+        <span class="cov8" title="1">sort.Strings(sortedKeys)
+        return sortedKeys</span>
+}
+
+func isListType(val any) bool <span class="cov8" title="1">{
+        if driver.IsValue(val) </span><span class="cov8" title="1">{
+                return false
+        }</span>
+        <span class="cov8" title="1">valVal := reflect.ValueOf(val)
+        return valVal.Kind() == reflect.Array || valVal.Kind() == reflect.Slice</span>
+}
+
+// sumExpr helps to use aggregate function SUM in SQL query.
+type sumExpr struct {
+        expr Sqlizer
+}
+
+// Sum allows to use SUM function in SQL query.
+// Ex: SelectBuilder.Select("id", Sum("amount")).
+func Sum(e Sqlizer) sumExpr <span class="cov8" title="1">{
+        return sumExpr{e}
+}</span>
+
+func (e sumExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("SUM(%s)", sql)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// countExpr helps to use aggregate function COUNT in SQL query.
+type countExpr struct {
+        expr Sqlizer
+}
+
+// Count allows to use COUNT function in SQL query.
+// Ex: SelectBuilder.Select("id", Count("amount")).
+func Count(e Sqlizer) countExpr <span class="cov8" title="1">{
+        return countExpr{e}
+}</span>
+
+func (e countExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("COUNT(%s)", sql)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// minExpr helps to use aggregate function MIN in SQL query.
+type minExpr struct {
+        expr Sqlizer
+}
+
+// Min allows to use MIN function in SQL query.
+// Ex: SelectBuilder.Select("id", Min("amount")).
+func Min(e Sqlizer) minExpr <span class="cov8" title="1">{
+        return minExpr{e}
+}</span>
+
+func (e minExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("MIN(%s)", sql)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// maxExpr helps to use aggregate function MAX in SQL query.
+type maxExpr struct {
+        expr Sqlizer
+}
+
+// Max allows to use MAX function in SQL query.
+// Ex: SelectBuilder.Select("id", Max("amount")).
+func Max(e Sqlizer) maxExpr <span class="cov8" title="1">{
+        return maxExpr{e}
+}</span>
+
+func (e maxExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("MAX(%s)", sql)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// avgExpr helps to use aggregate function AVG in SQL query.
+type avgExpr struct {
+        expr Sqlizer
+}
+
+// Avg allows to use AVG function in SQL query.
+// Ex: SelectBuilder.Select("id", Avg("amount")).
+func Avg(e Sqlizer) avgExpr <span class="cov8" title="1">{
+        return avgExpr{e}
+}</span>
+
+func (e avgExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("AVG(%s)", sql)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// existsExpr helps to use EXISTS in SQL query.
+type existsExpr struct {
+        expr Sqlizer
+}
+
+// Exists allows to use EXISTS in SQL query.
+// Ex: SelectBuilder.Where(Exists(Select("id").From("accounts").Where(Eq{"id": 1}))).
+func Exists(e Sqlizer) existsExpr <span class="cov8" title="1">{
+        return existsExpr{e}
+}</span>
+
+func (e existsExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("EXISTS (%s)", sql)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// notExistsExpr helps to use NOT EXISTS in SQL query.
+type notExistsExpr struct {
+        expr Sqlizer
+}
+
+// NotExists allows to use NOT EXISTS in SQL query.
+// Ex: SelectBuilder.Where(NotExists(Select("id").From("accounts").Where(Eq{"id": 1}))).
+func NotExists(e Sqlizer) notExistsExpr <span class="cov8" title="1">{
+        return notExistsExpr{e}
+}</span>
+
+func (e notExistsExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("NOT EXISTS (%s)", sql)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// equalExpr helps to use = in SQL query.
+type equalExpr struct {
+        expr  Sqlizer
+        value any
+}
+
+// Equal allows to use = in SQL query.
+// Ex: SelectBuilder.Where(Equal(sq.Select(...), 1)).
+func Equal(e Sqlizer, v any) equalExpr <span class="cov8" title="1">{
+        return equalExpr{e, v}
+}</span>
+
+func (e equalExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("(%s) = ?", sql)
+                args = append(args, e.value)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// notEqualExpr helps to use &lt;&gt; in SQL query.
+type notEqualExpr equalExpr
+
+// NotEqual allows to use &lt;&gt; in SQL query.
+// Ex: SelectBuilder.Where(NotEqual(sq.Select(...), 1)).
+func NotEqual(e Sqlizer, v any) notEqualExpr <span class="cov8" title="1">{
+        return notEqualExpr{e, v}
+}</span>
+
+func (e notEqualExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("(%s) &lt;&gt; ?", sql)
+                args = append(args, e.value)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// greaterExpr helps to use &gt; in SQL query.
+type greaterExpr equalExpr
+
+// Greater allows to use &gt; in SQL query.
+// Ex: SelectBuilder.Where(Greater(sq.Select(...), 1)).
+func Greater(e Sqlizer, v any) greaterExpr <span class="cov8" title="1">{
+        return greaterExpr{e, v}
+}</span>
+
+func (e greaterExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("(%s) &gt; ?", sql)
+                args = append(args, e.value)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// greaterOrEqualExpr helps to use &gt;= in SQL query.
+type greaterOrEqualExpr equalExpr
+
+// GreaterOrEqual allows to use &gt;= in SQL query.
+// Ex: SelectBuilder.Where(GreaterOrEqual(sq.Select(...), 1)).
+func GreaterOrEqual(e Sqlizer, v any) greaterOrEqualExpr <span class="cov8" title="1">{
+        return greaterOrEqualExpr{e, v}
+}</span>
+
+func (e greaterOrEqualExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("(%s) &gt;= ?", sql)
+                args = append(args, e.value)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// lessExpr helps to use &lt; in SQL query.
+type lessExpr equalExpr
+
+// Less allows to use &lt; in SQL query.
+// Ex: SelectBuilder.Where(Less(sq.Select(...), 1)).
+func Less(e Sqlizer, v any) lessExpr <span class="cov8" title="1">{
+        return lessExpr{e, v}
+}</span>
+
+func (e lessExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("(%s) &lt; ?", sql)
+                args = append(args, e.value)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// lessOrEqualExpr helps to use &lt;= in SQL query.
+type lessOrEqualExpr equalExpr
+
+// LessOrEqual allows to use &lt;= in SQL query.
+// Ex: SelectBuilder.Where(LessOrEqual(sq.Select(...), 1)).
+func LessOrEqual(e Sqlizer, v any) lessOrEqualExpr <span class="cov8" title="1">{
+        return lessOrEqualExpr{e, v}
+}</span>
+
+func (e lessOrEqualExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("(%s) &lt;= ?", sql)
+                args = append(args, e.value)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// inExpr helps to use IN in SQL query.
+type inExpr struct {
+        column string
+        expr   any
+}
+
+// In allows to use IN in SQL query.
+// Ex: SelectBuilder.Where(In("id", 1, 2, 3)).
+func In(column string, e any) inExpr <span class="cov8" title="1">{
+        return inExpr{column, e}
+}</span>
+
+func (e inExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return inNotInToSql(e.column, e.expr, "IN", "=", "=ANY")
+}</span>
+
+// notInExpr helps to use NOT IN in SQL query.
+type notInExpr inExpr
+
+// NotIn allows to use NOT IN in SQL query.
+// Ex: SelectBuilder.Where(NotIn("id", 1, 2, 3)).
+func NotIn(column string, e any) notInExpr <span class="cov8" title="1">{
+        return notInExpr{column, e}
+}</span>
+
+func (e notInExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        return inNotInToSql(e.column, e.expr, "NOT IN", "&lt;&gt;", "&lt;&gt;ALL")
+}</span>
+
+func inNotInToSql(column string, expr any, inOp, singleOp, multiOp string) (sql string, args []any, err error) <span class="cov8" title="1">{
+        switch v := expr.(type) </span>{
+        case Sqlizer:<span class="cov8" title="1">
+                sql, args, err = nestedToSql(v)
+                if err == nil &amp;&amp; sql != "" </span><span class="cov8" title="1">{
+                        sql = fmt.Sprintf("%s %s (%s)", column, inOp, sql)
+                }</span>
+        default:<span class="cov8" title="1">
+                if isListType(v) </span><span class="cov8" title="1">{
+                        if reflect.ValueOf(v).Len() == 0 </span><span class="cov8" title="1">{
+                                return "", nil, nil
+                        }</span>
+
+                        <span class="cov8" title="1">if reflect.ValueOf(v).Len() == 1 </span><span class="cov8" title="1">{
+                                args = []any{reflect.ValueOf(v).Index(0).Interface()}
+                                sql = column + singleOp + "?"
+                        }</span> else<span class="cov8" title="1"> {
+                                args = []any{v}
+                                sql = column + multiOp + "(?)"
+                        }</span>
+                } else<span class="cov8" title="1"> {
+                        args = []any{v}
+                        sql = column + singleOp + "?"
+                }</span>
+        }
+
+        <span class="cov8" title="1">return sql, args, err</span>
+}
+
+// rangeExpr helps to use BETWEEN in SQL query.
+type rangeExpr struct {
+        column string
+        start  any
+        end    any
+}
+
+// Range allows to use range in SQL query.
+// Ex: SelectBuilder.Where(Range("id", 1, 3)) -&gt; "id BETWEEN 1 AND 3".
+// If start or end is nil, it will be omitted from the query.
+// Ex: SelectBuilder.Where(Range("id", 1, nil)) -&gt; "id &gt;= 1".
+// Ex: SelectBuilder.Where(Range("id", nil, 3)) -&gt; "id &lt;= 3".
+func Range(column string, start, end any) rangeExpr <span class="cov8" title="1">{
+        return rangeExpr{column, start, end}
+}</span>
+
+// ToSql builds the query into a SQL string and bound args.
+func (e rangeExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        hasStart := e.start != nil &amp;&amp; !reflect.ValueOf(e.start).IsZero()
+        hasEnd := e.end != nil &amp;&amp; !reflect.ValueOf(e.end).IsZero()
+
+        if !hasStart &amp;&amp; !hasEnd </span><span class="cov8" title="1">{
+                return "", nil, nil
+        }</span>
+
+        <span class="cov8" title="1">var s Sqlizer
+        if hasStart &amp;&amp; hasEnd </span><span class="cov8" title="1">{
+                s = Expr(e.column+" BETWEEN ? AND ?", e.start, e.end)
+        }</span> else<span class="cov8" title="1"> if hasStart </span><span class="cov8" title="1">{
+                s = GtOrEq{e.column: e.start}
+        }</span> else<span class="cov8" title="1"> {
+                s = LtOrEq{e.column: e.end}
+        }</span>
+
+        <span class="cov8" title="1">return nestedToSql(s)</span>
+}
+
+// EqNotEmpty ignores empty and zero values in Eq map.
+// Ex: EqNotEmpty{"id1": 1, "name": nil, id2: 0, "desc": ""} -&gt; "id1 = 1".
+type EqNotEmpty map[string]any
+
+// ToSql builds the query into a SQL string and bound args.
+func (eq EqNotEmpty) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        vals := make(Eq, len(eq))
+        for k, v := range eq </span><span class="cov8" title="1">{
+                v = clearEmptyValue(v)
+                if v != nil </span><span class="cov8" title="1">{
+                        vals[k] = v
+                }</span>
+        }
+
+        <span class="cov8" title="1">return nestedToSql(vals)</span>
+}
+
+// clearEmptyValue recursively clears empty and zero values in any type.
+func clearEmptyValue(v any) any <span class="cov8" title="1">{
+        if v == nil </span><span class="cov8" title="1">{
+                return nil
+        }</span>
+
+        <span class="cov8" title="1">t := reflect.ValueOf(v)
+        switch t.Kind() </span>{ //nolint:exhaustive // only specific kinds are supported for SQL type conversion
+        case reflect.Array, reflect.Slice:<span class="cov8" title="1">
+                if t.Len() != 0 </span><span class="cov8" title="1">{
+                        newSlice := reflect.MakeSlice(t.Type(), 0, t.Len())
+                        for i := 0; i &lt; t.Len(); i++ </span><span class="cov8" title="1">{
+                                itemVal := clearEmptyValue(t.Index(i).Interface())
+                                if itemVal != nil </span><span class="cov8" title="1">{
+                                        newSlice = reflect.Append(newSlice, t.Index(i))
+                                }</span>
+                        }
+
+                        <span class="cov8" title="1">if newSlice.Len() != 0 </span><span class="cov8" title="1">{
+                                return newSlice.Interface()
+                        }</span>
+                }
+
+        default:<span class="cov8" title="1">
+                if !t.IsZero() </span><span class="cov8" title="1">{
+                        return v
+                }</span>
+        }
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+type cteExpr struct {
+        expr Sqlizer
+        cte  string
+}
+
+// Cte allows to define CTE (Common Table Expressions) in SQL query.
+func Cte(e Sqlizer, cte string) cteExpr <span class="cov0" title="0">{
+        return cteExpr{e, cte}
+}</span>
+
+// ToSql builds the query into a SQL string and bound args.
+func (e cteExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("%s AS (%s)", e.cte, sql)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+type notExpr struct {
+        expr Sqlizer
+}
+
+// ToSql builds the query into a SQL string and bound args.
+func (e notExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        sql, args, err = nestedToSql(e.expr)
+        if err == nil </span><span class="cov8" title="1">{
+                sql = fmt.Sprintf("NOT (%s)", sql)
+        }</span>
+        <span class="cov8" title="1">return</span>
+}
+
+// Not is a helper function to negate a condition.
+func Not(e Sqlizer) Sqlizer <span class="cov8" title="1">{
+        // check nested NOT
+        if n, ok := e.(notExpr); ok </span><span class="cov8" title="1">{
+                return n.expr
+        }</span>
+
+        <span class="cov8" title="1">return notExpr{e}</span>
+}
+
+type coalesceExpr struct {
+        exprs []Sqlizer
+        null  any
+}
+
+// Coalesce is a helper function to use COALESCE in SQL query.
+func Coalesce(nullValue any, exprs ...Sqlizer) Sqlizer <span class="cov8" title="1">{
+        return coalesceExpr{exprs, nullValue}
+}</span>
+
+// ToSql builds the query into a SQL string and bound args.
+func (e coalesceExpr) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        exprs := make([]string, 0, len(e.exprs))
+        allArgs := make([]any, 0)
+        for _, expr := range e.exprs </span><span class="cov8" title="1">{
+                var exprSQL string
+                var a []any
+                exprSQL, a, err = nestedToSql(expr)
+                if err != nil </span><span class="cov0" title="0">{
+                        return
+                }</span>
+
+                <span class="cov8" title="1">if exprSQL == "" </span><span class="cov0" title="0">{
+                        continue</span>
+                }
+
+                <span class="cov8" title="1">exprs = append(exprs, fmt.Sprintf("(%s)", exprSQL))
+                if len(a) &gt; 0 </span><span class="cov8" title="1">{
+                        allArgs = append(allArgs, a...)
+                }</span>
+        }
+
+        <span class="cov8" title="1">if len(exprs) == 0 </span><span class="cov0" title="0">{
+                return "", nil, nil
+        }</span>
+
+        <span class="cov8" title="1">sql = fmt.Sprintf("COALESCE(%s, ?)", strings.Join(exprs, ", "))
+        allArgs = append(allArgs, e.null)
+        return sql, allArgs, nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file4" style="display: none">package squirrel
+
+import (
+        "bytes"
+        "errors"
+        "fmt"
+        "io"
+        "sort"
+        "strings"
+
+        "github.com/lann/builder"
+)
+
+type insertData struct {
+        PlaceholderFormat PlaceholderFormat
+        Prefixes          []Sqlizer
+        StatementKeyword  string
+        Options           []string
+        Into              string
+        Columns           []string
+        Values            [][]any
+        Suffixes          []Sqlizer
+        Select            *SelectBuilder
+}
+
+func (d *insertData) toSqlRaw() (sqlStr string, args []any, err error) <span class="cov8" title="1">{
+        if d.Into == "" </span><span class="cov8" title="1">{
+                err = errors.New("insert statements must specify a table")
+                return "", nil, err
+        }</span>
+        <span class="cov8" title="1">if len(d.Values) == 0 &amp;&amp; d.Select == nil </span><span class="cov8" title="1">{
+                err = errors.New("insert statements must have at least one set of values or select clause")
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">sql := &amp;bytes.Buffer{}
+
+        if len(d.Prefixes) &gt; 0 </span><span class="cov8" title="1">{
+                args, err = appendToSql(d.Prefixes, sql, " ", args)
+                if err != nil </span><span class="cov0" title="0">{
+                        return "", nil, err
+                }</span>
+
+                <span class="cov8" title="1">sql.WriteString(" ")</span>
+        }
+
+        <span class="cov8" title="1">if d.StatementKeyword == "" </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString("INSERT ")
+        }</span> else<span class="cov8" title="1"> {
+                _, _ = sql.WriteString(d.StatementKeyword)
+                _, _ = sql.WriteString(" ")
+        }</span>
+
+        <span class="cov8" title="1">if len(d.Options) &gt; 0 </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString(strings.Join(d.Options, " "))
+                _, _ = sql.WriteString(" ")
+        }</span>
+
+        <span class="cov8" title="1">_, _ = sql.WriteString("INTO ")
+        _, _ = sql.WriteString(d.Into)
+        _, _ = sql.WriteString(" ")
+
+        if len(d.Columns) &gt; 0 </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString("(")
+                _, _ = sql.WriteString(strings.Join(d.Columns, ","))
+                _, _ = sql.WriteString(") ")
+        }</span>
+
+        <span class="cov8" title="1">if d.Select != nil </span><span class="cov8" title="1">{
+                args, err = d.appendSelectToSQL(sql, args)
+        }</span> else<span class="cov8" title="1"> {
+                args, err = d.appendValuesToSQL(sql, args)
+        }</span>
+        <span class="cov8" title="1">if err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">if len(d.Suffixes) &gt; 0 </span><span class="cov8" title="1">{
+                sql.WriteString(" ")
+                args, err = appendToSql(d.Suffixes, sql, " ", args)
+                if err != nil </span><span class="cov0" title="0">{
+                        return "", nil, err
+                }</span>
+        }
+
+        <span class="cov8" title="1">return sql.String(), args, nil</span>
+}
+
+func (d *insertData) ToSql() (sqlStr string, args []any, err error) <span class="cov8" title="1">{
+        s, a, e := d.toSqlRaw()
+        if e != nil </span><span class="cov8" title="1">{
+                return "", nil, e
+        }</span>
+        <span class="cov8" title="1">sqlStr, err = d.PlaceholderFormat.ReplacePlaceholders(s)
+        return sqlStr, a, err</span>
+}
+
+func (d *insertData) appendValuesToSQL(w io.Writer, args []any) ([]any, error) <span class="cov8" title="1">{
+        if len(d.Values) == 0 </span><span class="cov0" title="0">{
+                return args, errors.New("values for insert statements are not set")
+        }</span>
+
+        <span class="cov8" title="1">_, _ = io.WriteString(w, "VALUES ")
+
+        valuesStrings := make([]string, len(d.Values))
+        for r, row := range d.Values </span><span class="cov8" title="1">{
+                valueStrings := make([]string, len(row))
+                for v, val := range row </span><span class="cov8" title="1">{
+                        if vs, ok := val.(Sqlizer); ok </span><span class="cov8" title="1">{
+                                vsql, vargs, err := nestedToSql(vs)
+                                if err != nil </span><span class="cov0" title="0">{
+                                        return nil, err
+                                }</span>
+                                <span class="cov8" title="1">valueStrings[v] = vsql
+                                args = append(args, vargs...)</span>
+                        } else<span class="cov8" title="1"> {
+                                valueStrings[v] = "?"
+                                args = append(args, val)
+                        }</span>
+                }
+                <span class="cov8" title="1">valuesStrings[r] = fmt.Sprintf("(%s)", strings.Join(valueStrings, ","))</span>
+        }
+
+        <span class="cov8" title="1">_, _ = io.WriteString(w, strings.Join(valuesStrings, ","))
+
+        return args, nil</span>
+}
+
+func (d *insertData) appendSelectToSQL(w io.Writer, args []any) ([]any, error) <span class="cov8" title="1">{
+        if d.Select == nil </span><span class="cov0" title="0">{
+                return args, errors.New("select clause for insert statements are not set")
+        }</span>
+
+        <span class="cov8" title="1">selectClause, sArgs, err := d.Select.toSqlRaw()
+        if err != nil </span><span class="cov0" title="0">{
+                return args, err
+        }</span>
+
+        <span class="cov8" title="1">_, _ = io.WriteString(w, selectClause)
+        args = append(args, sArgs...)
+
+        return args, nil</span>
+}
+
+// Builder
+
+// InsertBuilder builds SQL INSERT statements.
+type InsertBuilder builder.Builder
+
+func init() <span class="cov8" title="1">{ //nolint:gochecknoinits // required to register InsertBuilder
+        builder.Register(InsertBuilder{}, insertData{}) //nolint:exhaustruct // empty struct is fine
+}</span>
+
+// Format methods
+
+// PlaceholderFormat sets PlaceholderFormat (e.g. Question or Dollar) for the
+// query.
+func (b InsertBuilder) PlaceholderFormat(f PlaceholderFormat) InsertBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "PlaceholderFormat", f).(InsertBuilder)
+}</span>
+
+// SQL methods
+
+// ToSql builds the query into a SQL string and bound args.
+func (b InsertBuilder) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        data := builder.GetStruct(b).(insertData)
+        return data.ToSql()
+}</span>
+
+// MustSql builds the query into a SQL string and bound args.
+// It panics if there are any errors.
+func (b InsertBuilder) MustSql() (sql string, args []any) <span class="cov8" title="1">{
+        sql, args, err := b.ToSql()
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+        <span class="cov0" title="0">return sql, args</span>
+}
+
+// Prefix adds an expression to the beginning of the query.
+func (b InsertBuilder) Prefix(sql string, args ...any) InsertBuilder <span class="cov8" title="1">{
+        return b.PrefixExpr(Expr(sql, args...))
+}</span>
+
+// PrefixExpr adds an expression to the very beginning of the query.
+func (b InsertBuilder) PrefixExpr(e Sqlizer) InsertBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "Prefixes", e).(InsertBuilder)
+}</span>
+
+// Options adds keyword options before the INTO clause of the query.
+func (b InsertBuilder) Options(options ...string) InsertBuilder <span class="cov8" title="1">{
+        return builder.Extend(b, "Options", options).(InsertBuilder)
+}</span>
+
+// Into sets the INTO clause of the query.
+func (b InsertBuilder) Into(from string) InsertBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "Into", from).(InsertBuilder)
+}</span>
+
+// Columns adds insert columns to the query.
+func (b InsertBuilder) Columns(columns ...string) InsertBuilder <span class="cov8" title="1">{
+        return builder.Extend(b, "Columns", columns).(InsertBuilder)
+}</span>
+
+// Values adds a single row's values to the query.
+func (b InsertBuilder) Values(values ...any) InsertBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "Values", values).(InsertBuilder)
+}</span>
+
+// Suffix adds an expression to the end of the query.
+func (b InsertBuilder) Suffix(sql string, args ...any) InsertBuilder <span class="cov8" title="1">{
+        return b.SuffixExpr(Expr(sql, args...))
+}</span>
+
+// SuffixExpr adds an expression to the end of the query.
+func (b InsertBuilder) SuffixExpr(e Sqlizer) InsertBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "Suffixes", e).(InsertBuilder)
+}</span>
+
+// SetMap set columns and values for insert builder from a map of column name and value.
+// Note that it will reset all previous columns and values was set if any.
+func (b InsertBuilder) SetMap(clauses map[string]any) InsertBuilder <span class="cov8" title="1">{
+        // Keep the columns in a consistent order by sorting the column key string.
+
+        cols := make([]string, 0, len(clauses))
+        for col := range clauses </span><span class="cov8" title="1">{
+                cols = append(cols, col)
+        }</span>
+        <span class="cov8" title="1">sort.Strings(cols)
+
+        vals := make([]any, 0, len(clauses))
+        for _, col := range cols </span><span class="cov8" title="1">{
+                vals = append(vals, clauses[col])
+        }</span>
+
+        <span class="cov8" title="1">b = builder.Set(b, "Columns", cols).(InsertBuilder)
+        b = builder.Set(b, "Values", [][]any{vals}).(InsertBuilder)
+
+        return b</span>
+}
+
+// Select set Select clause for insert query.
+// If Values and Select are used, then Select has higher priority.
+func (b InsertBuilder) Select(sb SelectBuilder) InsertBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "Select", &amp;sb).(InsertBuilder)
+}</span>
+
+func (b InsertBuilder) statementKeyword(keyword string) InsertBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "StatementKeyword", keyword).(InsertBuilder)
+}</span>
+
+// toSqlRaw builds SQL with raw placeholders ("?") without applying PlaceholderFormat.
+func (b InsertBuilder) toSqlRaw() (sql string, args []any, err error) <span class="cov8" title="1">{
+        data := builder.GetStruct(b).(insertData)
+        return data.toSqlRaw()
+}</span>
+</pre>
+		
+		<pre class="file" id="file5" style="display: none">package squirrel
+
+import (
+        "fmt"
+        "io"
+)
+
+type part struct {
+        pred any
+        args []any
+}
+
+func newPart(pred any, args ...any) Sqlizer <span class="cov8" title="1">{
+        return &amp;part{pred, args}
+}</span>
+
+func (p part) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        switch pred := p.pred.(type) </span>{
+        case nil:<span class="cov0" title="0"></span>
+                // no-op
+        case Sqlizer:<span class="cov8" title="1">
+                sql, args, err = nestedToSql(pred)</span>
+        case string:<span class="cov8" title="1">
+                sql = pred
+                args = p.args</span>
+        default:<span class="cov0" title="0">
+                err = fmt.Errorf("expected string or Sqlizer, not %T", pred)</span>
+        }
+        <span class="cov8" title="1">return</span>
+}
+
+func nestedToSql(s Sqlizer) (sql string, args []any, err error) <span class="cov8" title="1">{
+        if raw, ok := s.(rawSqlizer); ok </span><span class="cov8" title="1">{
+                return raw.toSqlRaw()
+        }</span> else<span class="cov8" title="1"> {
+                return s.ToSql()
+        }</span>
+}
+
+func appendToSql(parts []Sqlizer, w io.Writer, sep string, args []any) ([]any, error) <span class="cov8" title="1">{
+        for i, p := range parts </span><span class="cov8" title="1">{
+                partSql, partArgs, err := nestedToSql(p)
+                if err != nil </span><span class="cov8" title="1">{
+                        return nil, err
+                }</span> else<span class="cov8" title="1"> if partSql == "" </span><span class="cov8" title="1">{
+                        continue</span>
+                }
+
+                <span class="cov8" title="1">if i &gt; 0 </span><span class="cov8" title="1">{
+                        _, err = io.WriteString(w, sep)
+                        if err != nil </span><span class="cov0" title="0">{
+                                return nil, err
+                        }</span>
+                }
+
+                <span class="cov8" title="1">_, err = io.WriteString(w, partSql)
+                if err != nil </span><span class="cov0" title="0">{
+                        return nil, err
+                }</span>
+                <span class="cov8" title="1">args = append(args, partArgs...)</span>
+        }
+        <span class="cov8" title="1">return args, nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file6" style="display: none">package squirrel
+
+import (
+        "bytes"
+        "fmt"
+        "strings"
+)
+
+// PlaceholderFormat is the interface that wraps the ReplacePlaceholders method.
+//
+// ReplacePlaceholders takes a SQL statement and replaces each question mark
+// placeholder with a (possibly different) SQL placeholder.
+type PlaceholderFormat interface {
+        ReplacePlaceholders(sql string) (string, error)
+}
+
+type placeholderDebugger interface {
+        debugPlaceholder() string
+}
+
+//nolint:gochecknoglobals // common placeholder formats
+var (
+        // Question is a PlaceholderFormat instance that leaves placeholders as
+        // question marks.
+        Question = questionFormat{}
+
+        // Dollar is a PlaceholderFormat instance that replaces placeholders with
+        // dollar-prefixed positional placeholders (e.g. $1, $2, $3).
+        Dollar = dollarFormat{}
+
+        // Colon is a PlaceholderFormat instance that replaces placeholders with
+        // colon-prefixed positional placeholders (e.g. :1, :2, :3).
+        Colon = colonFormat{}
+
+        // AtP is a PlaceholderFormat instance that replaces placeholders with
+        // "@p"-prefixed positional placeholders (e.g. @p1, @p2, @p3).
+        AtP = atpFormat{}
+)
+
+type questionFormat struct{}
+
+func (questionFormat) ReplacePlaceholders(sql string) (string, error) <span class="cov8" title="1">{
+        return sql, nil
+}</span>
+
+func (questionFormat) debugPlaceholder() string <span class="cov0" title="0">{
+        return "?"
+}</span>
+
+type dollarFormat struct{}
+
+func (dollarFormat) ReplacePlaceholders(sql string) (string, error) <span class="cov8" title="1">{
+        return replacePositionalPlaceholders(sql, "$")
+}</span>
+
+func (dollarFormat) debugPlaceholder() string <span class="cov0" title="0">{
+        return "$"
+}</span>
+
+type colonFormat struct{}
+
+func (colonFormat) ReplacePlaceholders(sql string) (string, error) <span class="cov8" title="1">{
+        return replacePositionalPlaceholders(sql, ":")
+}</span>
+
+func (colonFormat) debugPlaceholder() string <span class="cov0" title="0">{
+        return ":"
+}</span>
+
+type atpFormat struct{}
+
+func (atpFormat) ReplacePlaceholders(sql string) (string, error) <span class="cov8" title="1">{
+        return replacePositionalPlaceholders(sql, "@p")
+}</span>
+
+func (atpFormat) debugPlaceholder() string <span class="cov0" title="0">{
+        return "@p"
+}</span>
+
+// Placeholders returns a string with count ? placeholders joined with commas.
+func Placeholders(count int) string <span class="cov8" title="1">{
+        if count &lt; 1 </span><span class="cov0" title="0">{
+                return ""
+        }</span>
+
+        <span class="cov8" title="1">return strings.Repeat(",?", count)[1:]</span>
+}
+
+const escapedPlaceholder = "??"
+
+func replacePositionalPlaceholders(sql, prefix string) (string, error) <span class="cov8" title="1">{
+        buf := &amp;bytes.Buffer{}
+        i := 0
+        for </span><span class="cov8" title="1">{
+                p := strings.Index(sql, "?")
+                if p == -1 </span><span class="cov8" title="1">{
+                        break</span>
+                }
+
+                <span class="cov8" title="1">if len(sql[p:]) &gt; 1 &amp;&amp; sql[p:p+2] == escapedPlaceholder </span><span class="cov8" title="1">{ // escape ?? =&gt; ?
+                        buf.WriteString(sql[:p])
+                        buf.WriteString("?")
+                        if len(sql[p:]) == 1 </span><span class="cov0" title="0">{
+                                break</span>
+                        }
+                        <span class="cov8" title="1">sql = sql[p+2:]</span>
+                } else<span class="cov8" title="1"> {
+                        i++
+                        buf.WriteString(sql[:p])
+                        fmt.Fprintf(buf, "%s%d", prefix, i)
+                        sql = sql[p+1:]
+                }</span>
+        }
+
+        <span class="cov8" title="1">buf.WriteString(sql)
+        return buf.String(), nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file7" style="display: none">package squirrel
+
+import (
+        "bytes"
+        "errors"
+        "fmt"
+        "strconv"
+        "strings"
+
+        "golang.org/x/exp/slices"
+
+        "github.com/lann/builder"
+)
+
+// Direction is used in OrderByDir to specify the direction of the ordering.
+type Direction int
+
+const (
+        Asc Direction = iota
+        Desc
+)
+
+type PaginatorType int
+
+const (
+        PaginatorTypeUndefined PaginatorType = iota
+        PaginatorTypeByPage
+        PaginatorTypeByID
+)
+
+// Paginator is a helper object to paginate results.
+type Paginator struct {
+        limit  uint64
+        page   uint64
+        lastID int64
+        pType  PaginatorType
+}
+
+// PaginatorByPage creates a new Paginator for pagination by page.
+func PaginatorByPage(pageSize, pageNum uint64) Paginator <span class="cov8" title="1">{
+        return Paginator{
+                limit:  pageSize,
+                page:   pageNum,
+                lastID: 0,
+                pType:  PaginatorTypeByPage,
+        }
+}</span>
+
+// PaginatorByID creates a new Paginator for pagination by ID.
+func PaginatorByID(limit uint64, lastID int64) Paginator <span class="cov8" title="1">{
+        return Paginator{
+                limit:  limit,
+                page:   0,
+                lastID: lastID,
+                pType:  PaginatorTypeByID,
+        }
+}</span>
+
+// PageSize returns the page size for PaginatorTypeByPage.
+func (p Paginator) PageSize() uint64 <span class="cov8" title="1">{
+        return p.limit
+}</span>
+
+// PageNumber returns the page number for PaginatorTypeByPage.
+func (p Paginator) PageNumber() uint64 <span class="cov8" title="1">{
+        return p.page
+}</span>
+
+// Limit returns the limit for PaginatorTypeByID.
+func (p Paginator) Limit() uint64 <span class="cov8" title="1">{
+        return p.limit
+}</span>
+
+// LastID returns the last ID for PaginatorTypeByID.
+func (p Paginator) LastID() int64 <span class="cov8" title="1">{
+        return p.lastID
+}</span>
+
+// Type returns the type of the paginator.
+func (p Paginator) Type() PaginatorType <span class="cov8" title="1">{
+        return p.pType
+}</span>
+
+// String returns the string representation of the direction.
+func (d Direction) String() string <span class="cov8" title="1">{
+        if d == Asc </span><span class="cov8" title="1">{
+                return "ASC"
+        }</span>
+        <span class="cov8" title="1">return "DESC"</span>
+}
+
+// OrderCond is used in OrderByDir to specify the condition of the ordering.
+type OrderCond struct {
+        ColumnID  int
+        Direction Direction
+}
+
+type selectData struct {
+        PlaceholderFormat PlaceholderFormat
+        Prefixes          []Sqlizer
+        Options           []string
+        Columns           []Sqlizer
+        From              Sqlizer
+        Joins             []Sqlizer
+        WhereParts        []Sqlizer
+        GroupBys          []string
+        HavingParts       []Sqlizer
+        OrderByParts      []Sqlizer
+        Limit             string
+        Offset            string
+        Suffixes          []Sqlizer
+        Paginator         Paginator
+        IDColumn          string // ID column name. Required for pagination by ID.
+}
+
+func (d *selectData) ToSql() (sqlStr string, args []any, err error) <span class="cov8" title="1">{
+        sqlStr, args, err = d.toSqlRaw()
+        if err != nil </span><span class="cov8" title="1">{
+                return
+        }</span>
+
+        <span class="cov8" title="1">sqlStr, err = d.PlaceholderFormat.ReplacePlaceholders(sqlStr)
+        return</span>
+}
+
+func (d *selectData) writePrefixes(sql *bytes.Buffer, args []any) ([]any, error) <span class="cov8" title="1">{
+        if len(d.Prefixes) == 0 </span><span class="cov8" title="1">{
+                return args, nil
+        }</span>
+
+        <span class="cov8" title="1">args, err := appendToSql(d.Prefixes, sql, " ", args)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov8" title="1">_, _ = sql.WriteString(" ")
+        return args, nil</span>
+}
+
+func (d *selectData) writeSelectClause(sql *bytes.Buffer, args []any) ([]any, error) <span class="cov8" title="1">{
+        _, _ = sql.WriteString("SELECT ")
+
+        if len(d.Options) &gt; 0 </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString(strings.Join(d.Options, " "))
+                _, _ = sql.WriteString(" ")
+        }</span>
+
+        <span class="cov8" title="1">return appendToSql(d.Columns, sql, ", ", args)</span>
+}
+
+func (d *selectData) writeFromClause(sql *bytes.Buffer, args []any) ([]any, error) <span class="cov8" title="1">{
+        if d.From == nil </span><span class="cov8" title="1">{
+                return args, nil
+        }</span>
+
+        <span class="cov8" title="1">_, _ = sql.WriteString(" FROM ")
+        return appendToSql([]Sqlizer{d.From}, sql, "", args)</span>
+}
+
+func (d *selectData) writeJoins(sql *bytes.Buffer, args []any) ([]any, error) <span class="cov8" title="1">{
+        if len(d.Joins) == 0 </span><span class="cov8" title="1">{
+                return args, nil
+        }</span>
+
+        <span class="cov8" title="1">_, _ = sql.WriteString(" ")
+        return appendToSql(d.Joins, sql, " ", args)</span>
+}
+
+func (d *selectData) buildWhereParts() ([]Sqlizer, error) <span class="cov8" title="1">{
+        whereParts := make([]Sqlizer, 0, len(d.WhereParts)+1)
+        whereParts = append(whereParts, d.WhereParts...)
+
+        if d.Paginator.pType == PaginatorTypeByID </span><span class="cov8" title="1">{
+                if d.IDColumn == "" </span><span class="cov8" title="1">{
+                        return nil, errors.New("IDColumn is required for pagination by ID")
+                }</span>
+                <span class="cov8" title="1">whereParts = append(whereParts, Gt{d.IDColumn: d.Paginator.lastID})</span>
+        }
+
+        <span class="cov8" title="1">return whereParts, nil</span>
+}
+
+func (d *selectData) writeWhereClause(sql *bytes.Buffer, args []any) ([]any, error) <span class="cov8" title="1">{
+        whereParts, err := d.buildWhereParts()
+        if err != nil </span><span class="cov8" title="1">{
+                return nil, err
+        }</span>
+
+        <span class="cov8" title="1">if len(whereParts) == 0 </span><span class="cov8" title="1">{
+                return args, nil
+        }</span>
+
+        <span class="cov8" title="1">_, _ = sql.WriteString(" WHERE ")
+        return appendToSql(whereParts, sql, " AND ", args)</span>
+}
+
+func (d *selectData) writeGroupByClause(sql *bytes.Buffer) <span class="cov8" title="1">{
+        if len(d.GroupBys) &gt; 0 </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString(" GROUP BY ")
+                _, _ = sql.WriteString(strings.Join(d.GroupBys, ", "))
+        }</span>
+}
+
+func (d *selectData) writeHavingClause(sql *bytes.Buffer, args []any) ([]any, error) <span class="cov8" title="1">{
+        if len(d.HavingParts) == 0 </span><span class="cov8" title="1">{
+                return args, nil
+        }</span>
+
+        <span class="cov8" title="1">_, _ = sql.WriteString(" HAVING ")
+        return appendToSql(d.HavingParts, sql, " AND ", args)</span>
+}
+
+func (d *selectData) writeOrderByClause(sql *bytes.Buffer, args []any) ([]any, error) <span class="cov8" title="1">{
+        if len(d.OrderByParts) == 0 </span><span class="cov8" title="1">{
+                return args, nil
+        }</span>
+
+        <span class="cov8" title="1">_, _ = sql.WriteString(" ORDER BY ")
+        return appendToSql(d.OrderByParts, sql, ", ", args)</span>
+}
+
+func (d *selectData) writeLimitOffset(sql *bytes.Buffer) error <span class="cov8" title="1">{
+        if d.Limit != "" </span><span class="cov8" title="1">{
+                if d.Paginator.pType != PaginatorTypeUndefined </span><span class="cov0" title="0">{
+                        return errors.New("limit and paginator cannot be used together")
+                }</span>
+                <span class="cov8" title="1">_, _ = sql.WriteString(" LIMIT ")
+                _, _ = sql.WriteString(d.Limit)</span>
+        }
+
+        <span class="cov8" title="1">if d.Offset != "" </span><span class="cov8" title="1">{
+                if d.Paginator.pType != PaginatorTypeUndefined </span><span class="cov0" title="0">{
+                        return errors.New("offset and paginator cannot be used together")
+                }</span>
+                <span class="cov8" title="1">_, _ = sql.WriteString(" OFFSET ")
+                _, _ = sql.WriteString(d.Offset)</span>
+        }
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+func (d *selectData) writePagination(sql *bytes.Buffer) <span class="cov8" title="1">{
+        switch d.Paginator.pType </span>{
+        case PaginatorTypeUndefined:<span class="cov8" title="1"></span>
+                // No pagination
+        case PaginatorTypeByPage:<span class="cov8" title="1">
+                _, _ = fmt.Fprintf(sql, " LIMIT %d", d.Paginator.limit)
+                if d.Paginator.page &gt; 1 </span><span class="cov8" title="1">{
+                        _, _ = fmt.Fprintf(sql, " OFFSET %d", d.Paginator.limit*(d.Paginator.page-1))
+                }</span>
+        case PaginatorTypeByID:<span class="cov8" title="1">
+                _, _ = fmt.Fprintf(sql, " LIMIT %d", d.Paginator.limit)</span>
+        }
+}
+
+func (d *selectData) writeSuffixes(sql *bytes.Buffer, args []any) ([]any, error) <span class="cov8" title="1">{
+        if len(d.Suffixes) == 0 </span><span class="cov8" title="1">{
+                return args, nil
+        }</span>
+
+        <span class="cov8" title="1">_, _ = sql.WriteString(" ")
+        return appendToSql(d.Suffixes, sql, " ", args)</span>
+}
+
+func (d *selectData) toSqlRaw() (sqlStr string, args []any, err error) <span class="cov8" title="1">{
+        if len(d.Columns) == 0 </span><span class="cov8" title="1">{
+                return "", nil, errors.New("select statements must have at least one result column")
+        }</span>
+
+        <span class="cov8" title="1">sql := &amp;bytes.Buffer{}
+
+        if args, err = d.writePrefixes(sql, args); err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">if args, err = d.writeSelectClause(sql, args); err != nil </span><span class="cov8" title="1">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">if args, err = d.writeFromClause(sql, args); err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">if args, err = d.writeJoins(sql, args); err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">if args, err = d.writeWhereClause(sql, args); err != nil </span><span class="cov8" title="1">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">d.writeGroupByClause(sql)
+
+        if args, err = d.writeHavingClause(sql, args); err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">if args, err = d.writeOrderByClause(sql, args); err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">if err := d.writeLimitOffset(sql); err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">d.writePagination(sql)
+
+        if args, err = d.writeSuffixes(sql, args); err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">return sql.String(), args, nil</span>
+}
+
+// Builder
+
+// SelectBuilder builds SQL SELECT statements.
+type SelectBuilder builder.Builder
+
+func init() <span class="cov8" title="1">{ //nolint:gochecknoinits // required to register SelectBuilder
+        builder.Register(SelectBuilder{}, selectData{}) //nolint:exhaustruct // empty struct is fine
+}</span>
+
+// Format methods
+
+// PlaceholderFormat sets PlaceholderFormat (e.g. Question or Dollar) for the
+// query.
+func (b SelectBuilder) PlaceholderFormat(f PlaceholderFormat) SelectBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "PlaceholderFormat", f).(SelectBuilder)
+}</span>
+
+// SQL methods
+
+// ToSql builds the query into a SQL string and bound args.
+func (b SelectBuilder) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        data := builder.GetStruct(b).(selectData)
+        return data.ToSql()
+}</span>
+
+func (b SelectBuilder) toSqlRaw() (sql string, args []any, err error) <span class="cov8" title="1">{
+        data := builder.GetStruct(b).(selectData)
+        return data.toSqlRaw()
+}</span>
+
+// MustSql builds the query into a SQL string and bound args.
+// It panics if there are any errors.
+func (b SelectBuilder) MustSql() (sql string, args []any) <span class="cov8" title="1">{
+        sql, args, err := b.ToSql()
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+        <span class="cov0" title="0">return sql, args</span>
+}
+
+// Prefix adds an expression to the beginning of the query.
+func (b SelectBuilder) Prefix(sql string, args ...any) SelectBuilder <span class="cov8" title="1">{
+        return b.PrefixExpr(Expr(sql, args...))
+}</span>
+
+// PrefixExpr adds an expression to the very beginning of the query.
+func (b SelectBuilder) PrefixExpr(e Sqlizer) SelectBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "Prefixes", e).(SelectBuilder)
+}</span>
+
+// Distinct adds a DISTINCT clause to the query.
+func (b SelectBuilder) Distinct() SelectBuilder <span class="cov8" title="1">{
+        return b.Options("DISTINCT")
+}</span>
+
+// Options adds select option to the query.
+func (b SelectBuilder) Options(options ...string) SelectBuilder <span class="cov8" title="1">{
+        return builder.Extend(b, "Options", options).(SelectBuilder)
+}</span>
+
+// Columns adds result columns to the query.
+func (b SelectBuilder) Columns(columns ...string) SelectBuilder <span class="cov8" title="1">{
+        parts := make([]any, 0, len(columns))
+        for _, str := range columns </span><span class="cov8" title="1">{
+                parts = append(parts, newPart(str))
+        }</span>
+        <span class="cov8" title="1">return builder.Extend(b, "Columns", parts).(SelectBuilder)</span>
+}
+
+// RemoveColumns remove all columns from query.
+// Must add a new column with Column or Columns methods, otherwise
+// return a error.
+func (b SelectBuilder) RemoveColumns() SelectBuilder <span class="cov8" title="1">{
+        return builder.Delete(b, "Columns").(SelectBuilder)
+}</span>
+
+// Column adds a result column to the query.
+// Unlike Columns, Column accepts args which will be bound to placeholders in
+// the columns string, for example:
+//
+//        Column("IF(col IN ("+squirrel.Placeholders(3)+"), 1, 0) as col", 1, 2, 3)
+func (b SelectBuilder) Column(column any, args ...any) SelectBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "Columns", newPart(column, args...)).(SelectBuilder)
+}</span>
+
+// From sets the FROM clause of the query.
+func (b SelectBuilder) From(from string) SelectBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "From", newPart(from)).(SelectBuilder)
+}</span>
+
+// FromSelect sets a subquery into the FROM clause of the query.
+func (b SelectBuilder) FromSelect(from SelectBuilder, alias string) SelectBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "From", Alias(from, alias)).(SelectBuilder)
+}</span>
+
+// JoinClause adds a join clause to the query.
+func (b SelectBuilder) JoinClause(pred any, args ...any) SelectBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "Joins", newPart(pred, args...)).(SelectBuilder)
+}</span>
+
+// Join adds a JOIN clause to the query.
+func (b SelectBuilder) Join(join string, rest ...any) SelectBuilder <span class="cov8" title="1">{
+        return b.JoinClause("JOIN "+join, rest...)
+}</span>
+
+// LeftJoin adds a LEFT JOIN clause to the query.
+func (b SelectBuilder) LeftJoin(join string, rest ...any) SelectBuilder <span class="cov8" title="1">{
+        return b.JoinClause("LEFT JOIN "+join, rest...)
+}</span>
+
+// RightJoin adds a RIGHT JOIN clause to the query.
+func (b SelectBuilder) RightJoin(join string, rest ...any) SelectBuilder <span class="cov8" title="1">{
+        return b.JoinClause("RIGHT JOIN "+join, rest...)
+}</span>
+
+// InnerJoin adds a INNER JOIN clause to the query.
+func (b SelectBuilder) InnerJoin(join string, rest ...any) SelectBuilder <span class="cov8" title="1">{
+        return b.JoinClause("INNER JOIN "+join, rest...)
+}</span>
+
+// CrossJoin adds a CROSS JOIN clause to the query.
+func (b SelectBuilder) CrossJoin(join string, rest ...any) SelectBuilder <span class="cov8" title="1">{
+        return b.JoinClause("CROSS JOIN "+join, rest...)
+}</span>
+
+// Where adds an expression to the WHERE clause of the query.
+//
+// Expressions are ANDed together in the generated SQL.
+//
+// Where accepts several types for its pred argument:
+//
+// nil OR "" - ignored.
+//
+// string - SQL expression.
+// If the expression has SQL placeholders then a set of arguments must be passed
+// as well, one for each placeholder.
+//
+// map[string]any OR Eq - map of SQL expressions to values. Each key is
+// transformed into an expression like "&lt;key&gt; = ?", with the corresponding value
+// bound to the placeholder. If the value is nil, the expression will be "&lt;key&gt;
+// IS NULL". If the value is an array or slice, the expression will be "&lt;key&gt; IN
+// (?,?,...)", with one placeholder for each item in the value. These expressions
+// are ANDed together.
+//
+// Where will panic if pred isn't any of the above types.
+func (b SelectBuilder) Where(pred any, args ...any) SelectBuilder <span class="cov8" title="1">{
+        if pred == nil || pred == "" </span><span class="cov8" title="1">{
+                return b
+        }</span>
+        <span class="cov8" title="1">return builder.Append(b, "WhereParts", newWherePart(pred, args...)).(SelectBuilder)</span>
+}
+
+// GroupBy adds GROUP BY expressions to the query.
+func (b SelectBuilder) GroupBy(groupBys ...string) SelectBuilder <span class="cov8" title="1">{
+        return builder.Extend(b, "GroupBys", groupBys).(SelectBuilder)
+}</span>
+
+// Having adds an expression to the HAVING clause of the query.
+//
+// See Where.
+func (b SelectBuilder) Having(pred any, rest ...any) SelectBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "HavingParts", newWherePart(pred, rest...)).(SelectBuilder)
+}</span>
+
+// OrderByClause adds ORDER BY clause to the query.
+func (b SelectBuilder) OrderByClause(pred any, args ...any) SelectBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "OrderByParts", newPart(pred, args...)).(SelectBuilder)
+}</span>
+
+// OrderBy adds ORDER BY expressions to the query.
+func (b SelectBuilder) OrderBy(orderBys ...string) SelectBuilder <span class="cov8" title="1">{
+        for _, orderBy := range orderBys </span><span class="cov8" title="1">{
+                b = b.OrderByClause(orderBy)
+        }</span>
+
+        <span class="cov8" title="1">return b</span>
+}
+
+// OrderNullsType is used to specify the order of NULLs in ORDER BY clause.
+type OrderNullsType int
+
+const (
+        OrderNullsUndefined OrderNullsType = iota
+        OrderNullsFirst                    // ORDER BY ... NULLS FIRST
+        OrderNullsLast                     // ORDER BY ... NULLS LAST
+)
+
+// String returns the string representation of the order of NULLs.
+func (o OrderNullsType) String() string <span class="cov8" title="1">{
+        if o == OrderNullsFirst </span><span class="cov8" title="1">{
+                return "FIRST"
+        }</span>
+        <span class="cov8" title="1">if o == OrderNullsLast </span><span class="cov8" title="1">{
+                return "LAST"
+        }</span>
+        <span class="cov0" title="0">return ""</span>
+}
+
+// OrderByCondOption is used to specify additional options for OrderByCond.
+type OrderByCondOption struct {
+        ColumnID  int
+        NullsType OrderNullsType
+}
+
+// OrderByCond adds ORDER BY expressions with direction to the query.
+// The columns map is used to map OrderCond.ColumnID to the column name.
+// Can be used to avoid hardcoding column names in the code.
+func (b SelectBuilder) OrderByCond(columns map[int]string, conds []OrderCond, opts ...OrderByCondOption) SelectBuilder <span class="cov8" title="1">{
+        for i, cond := range conds </span><span class="cov8" title="1">{
+                if pos := slices.IndexFunc(conds[:i], func(c OrderCond) bool </span><span class="cov8" title="1">{
+                        return c.ColumnID == cond.ColumnID
+                }</span>); pos &gt;= 0 &amp;&amp; pos &lt; i <span class="cov8" title="1">{
+                        continue</span>
+                }
+
+                <span class="cov8" title="1">column, ok := columns[cond.ColumnID]
+                if !ok </span><span class="cov8" title="1">{
+                        panic(fmt.Sprintf("column id %d not found in columns map %v", cond.ColumnID, columns))</span>
+                }
+
+                <span class="cov8" title="1">nullsType := OrderNullsUndefined
+                for _, opt := range opts </span><span class="cov8" title="1">{
+                        if opt.ColumnID == cond.ColumnID </span><span class="cov8" title="1">{
+                                nullsType = opt.NullsType
+                                break</span>
+                        }
+                }
+
+                <span class="cov8" title="1">if nullsType == OrderNullsUndefined </span><span class="cov8" title="1">{
+                        b = b.OrderByClause(fmt.Sprintf("%s %s", column, cond.Direction.String()))
+                }</span> else<span class="cov8" title="1"> {
+                        b = b.OrderByClause(fmt.Sprintf("%s %s NULLS %s", column, cond.Direction.String(), nullsType.String()))
+                }</span>
+        }
+
+        <span class="cov8" title="1">return b</span>
+}
+
+// Search adds a search condition to the query.
+// The search condition is a WHERE clause with LIKE expressions. All columns will be converted to text.
+// value can be a string or a number.
+func (b SelectBuilder) Search(value any, columns ...string) SelectBuilder <span class="cov8" title="1">{
+        if len(columns) == 0 </span><span class="cov0" title="0">{
+                return b
+        }</span>
+
+        <span class="cov8" title="1">search := Or{}
+        for _, column := range columns </span><span class="cov8" title="1">{
+                search = append(search, Like{column + "::text": fmt.Sprintf("%%%v%%", value)})
+        }</span>
+
+        <span class="cov8" title="1">return b.Where(search)</span>
+}
+
+// PaginateByID adds a LIMIT and start from ID condition to the query.
+// WARNING: The columnID must be included in the ORDER BY clause to avoid unexpected results!
+func (b SelectBuilder) PaginateByID(limit uint64, startID int64, columnID string) SelectBuilder <span class="cov8" title="1">{
+        return b.Limit(limit).Where(Gt{columnID: startID})
+}</span>
+
+// PaginateByPage adds a LIMIT and OFFSET condition to the query.
+// WARNING: query must be ordered to avoid unexpected results!
+func (b SelectBuilder) PaginateByPage(limit, page uint64) SelectBuilder <span class="cov8" title="1">{
+        sb := b.Limit(limit)
+        if page &gt; 1 </span><span class="cov8" title="1">{
+                sb = sb.Offset(limit * (page - 1))
+        }</span>
+
+        <span class="cov8" title="1">return sb</span>
+}
+
+// Paginate adds pagination conditions to the query.
+func (b SelectBuilder) Paginate(p Paginator) SelectBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "Paginator", p).(SelectBuilder)
+}</span>
+
+// SetIDColumn sets the column name to be used for pagination by ID.
+// Required in special cases when Paginate function combined with PaginatorByID.
+func (b SelectBuilder) SetIDColumn(column string) SelectBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "IDColumn", column).(SelectBuilder)
+}</span>
+
+// Limit sets a LIMIT clause on the query.
+func (b SelectBuilder) Limit(limit uint64) SelectBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "Limit", strconv.FormatUint(limit, 10)).(SelectBuilder)
+}</span>
+
+// RemoveLimit removes LIMIT clause allowing access to all records.
+func (b SelectBuilder) RemoveLimit() SelectBuilder <span class="cov8" title="1">{
+        return builder.Delete(b, "Limit").(SelectBuilder)
+}</span>
+
+// Offset sets a OFFSET clause on the query.
+func (b SelectBuilder) Offset(offset uint64) SelectBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "Offset", strconv.FormatUint(offset, 10)).(SelectBuilder)
+}</span>
+
+// RemoveOffset removes OFFSET clause.
+func (b SelectBuilder) RemoveOffset() SelectBuilder <span class="cov8" title="1">{
+        return builder.Delete(b, "Offset").(SelectBuilder)
+}</span>
+
+// Suffix adds an expression to the end of the query.
+func (b SelectBuilder) Suffix(sql string, args ...any) SelectBuilder <span class="cov8" title="1">{
+        return b.SuffixExpr(Expr(sql, args...))
+}</span>
+
+// SuffixExpr adds an expression to the end of the query.
+func (b SelectBuilder) SuffixExpr(e Sqlizer) SelectBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "Suffixes", e).(SelectBuilder)
+}</span>
+
+type alias struct {
+        builder SelectBuilder
+        table   string
+        prefix  []string
+}
+
+// Columns sets the columns for the table alias.
+func (a alias) Columns(columns ...string) SelectBuilder <span class="cov8" title="1">{
+        if len(columns) == 0 </span><span class="cov0" title="0">{
+                return a.builder
+        }</span>
+
+        <span class="cov8" title="1">return a.builder.Columns(prepareAliasColumns(a.table, a.prefix, columns...)...)</span>
+}
+
+// GroupBy sets the group by for the table alias.
+func (a alias) GroupBy(groupBys ...string) SelectBuilder <span class="cov8" title="1">{
+        if len(groupBys) == 0 </span><span class="cov0" title="0">{
+                return a.builder
+        }</span>
+
+        <span class="cov8" title="1">return a.builder.GroupBy(prepareAliasColumns(a.table, a.prefix, groupBys...)...)</span>
+}
+
+// OrderBy sets the order by for the table alias.
+func (a alias) OrderBy(orderBys ...string) SelectBuilder <span class="cov8" title="1">{
+        if len(orderBys) == 0 </span><span class="cov0" title="0">{
+                return a.builder
+        }</span>
+
+        <span class="cov8" title="1">return a.builder.OrderBy(prepareAliasColumns(a.table, a.prefix, orderBys...)...)</span>
+}
+
+func formatAliasColumn(table, column string, prefix []string, hasPrefix bool) string <span class="cov8" title="1">{
+        if !hasPrefix </span><span class="cov8" title="1">{
+                if table == "" </span><span class="cov0" title="0">{
+                        return column
+                }</span>
+                <span class="cov8" title="1">return fmt.Sprintf("%s.%s", table, column)</span>
+        }
+
+        <span class="cov8" title="1">if table == "" </span><span class="cov0" title="0">{
+                return fmt.Sprintf("%s AS %s_%s", column, prefix[0], column)
+        }</span>
+        <span class="cov8" title="1">return fmt.Sprintf("%s.%s AS %s_%s", table, column, prefix[0], column)</span>
+}
+
+func prepareAliasColumns(table string, prefix []string, columns ...string) []string <span class="cov8" title="1">{
+        columnsPrepared := make([]string, 0, len(columns))
+        hasPrefix := len(prefix) &gt; 0
+
+        for _, column := range columns </span><span class="cov8" title="1">{
+                columnsPrepared = append(columnsPrepared, formatAliasColumn(table, column, prefix, hasPrefix))
+        }</span>
+
+        <span class="cov8" title="1">return columnsPrepared</span>
+}
+
+// Alias creates a new table alias for the select builder.
+// Prefix is used to add a prefix to the beginning of the column names. If no prefix, the column name will be used.
+// All prefixes except the first will be ignored.
+func (b SelectBuilder) Alias(table string, prefix ...string) alias <span class="cov8" title="1">{
+        return alias{
+                builder: b,
+                table:   table,
+                prefix:  prefix,
+        }
+}</span>
+
+// With adds a CTE (Common Table Expression) to the query.
+func (b SelectBuilder) With(cteName string, cte SelectBuilder) SelectBuilder <span class="cov8" title="1">{
+        return b.PrefixExpr(cte.Prefix(fmt.Sprintf("WITH %s AS (", cteName)).Suffix(")"))
+}</span>
+</pre>
+		
+		<pre class="file" id="file8" style="display: none">// Package squirrel provides a fluent SQL generator.
+//
+// See https://github.com/Masterminds/squirrel for examples.
+package squirrel
+
+import (
+        "bytes"
+        "fmt"
+        "strings"
+)
+
+// Sqlizer is the interface that wraps the ToSql method.
+//
+// ToSql returns a SQL representation of the Sqlizer, along with a slice of args
+// as passed to e.g. database/sql.Exec. It can also return an error.
+type Sqlizer interface {
+        ToSql() (string, []any, error)
+}
+
+// rawSqlizer is expected to do what Sqlizer does, but without finalizing placeholders.
+// This is useful for nested queries.
+type rawSqlizer interface {
+        toSqlRaw() (string, []any, error)
+}
+
+// DebugSqlizer calls ToSql on s and shows the approximate SQL to be executed
+//
+// If ToSql returns an error, the result of this method will look like:
+// "[ToSql error: %s]" or "[DebugSqlizer error: %s]"
+//
+// IMPORTANT: As its name suggests, this function should only be used for
+// debugging. While the string result *might* be valid SQL, this function does
+// not try very hard to ensure it. Additionally, executing the output of this
+// function with any untrusted user input is certainly insecure.
+func DebugSqlizer(s Sqlizer) string <span class="cov8" title="1">{
+        sql, args, err := s.ToSql()
+        if err != nil </span><span class="cov8" title="1">{
+                return fmt.Sprintf("[ToSql error: %s]", err)
+        }</span>
+
+        <span class="cov8" title="1">var placeholder string
+        downCast, ok := s.(placeholderDebugger)
+        if !ok </span><span class="cov8" title="1">{
+                placeholder = "?"
+        }</span> else<span class="cov0" title="0"> {
+                placeholder = downCast.debugPlaceholder()
+        }</span>
+        // TODO: dedupe this with placeholder.go
+        <span class="cov8" title="1">buf := &amp;bytes.Buffer{}
+        i := 0
+        for </span><span class="cov8" title="1">{
+                p := strings.Index(sql, placeholder)
+                if p == -1 </span><span class="cov8" title="1">{
+                        break</span>
+                }
+                <span class="cov8" title="1">if len(sql[p:]) &gt; 1 &amp;&amp; sql[p:p+2] == "??" </span><span class="cov8" title="1">{ // escape ?? =&gt; ?
+                        buf.WriteString(sql[:p])
+                        buf.WriteString("?")
+                        if len(sql[p:]) == 1 </span><span class="cov0" title="0">{
+                                break</span>
+                        }
+                        <span class="cov8" title="1">sql = sql[p+2:]</span>
+                } else<span class="cov8" title="1"> {
+                        if i+1 &gt; len(args) </span><span class="cov8" title="1">{
+                                return fmt.Sprintf(
+                                        "[DebugSqlizer error: too many placeholders in %#v for %d args]",
+                                        sql, len(args))
+                        }</span>
+                        <span class="cov8" title="1">buf.WriteString(sql[:p])
+                        fmt.Fprintf(buf, "'%v'", args[i])
+                        // advance our sql string "cursor" beyond the arg we placed
+                        sql = sql[p+1:]
+                        i++</span>
+                }
+        }
+        <span class="cov8" title="1">if i &lt; len(args) </span><span class="cov8" title="1">{
+                return fmt.Sprintf(
+                        "[DebugSqlizer error: not enough placeholders in %#v for %d args]",
+                        sql, len(args))
+        }</span>
+        // "append" any remaning sql that won't need interpolating
+        <span class="cov8" title="1">buf.WriteString(sql)
+        return buf.String()</span>
+}
+</pre>
+		
+		<pre class="file" id="file9" style="display: none">package squirrel
+
+import "github.com/lann/builder"
+
+// StatementBuilderType is the type of StatementBuilder.
+type StatementBuilderType builder.Builder
+
+// Select returns a SelectBuilder for this StatementBuilderType.
+func (b StatementBuilderType) Select(columns ...string) SelectBuilder <span class="cov8" title="1">{
+        return SelectBuilder(b).Columns(columns...)
+}</span>
+
+// Insert returns a InsertBuilder for this StatementBuilderType.
+func (b StatementBuilderType) Insert(into string) InsertBuilder <span class="cov8" title="1">{
+        return InsertBuilder(b).Into(into)
+}</span>
+
+// Replace returns a InsertBuilder for this StatementBuilderType with the
+// statement keyword set to "REPLACE".
+func (b StatementBuilderType) Replace(into string) InsertBuilder <span class="cov8" title="1">{
+        return InsertBuilder(b).statementKeyword("REPLACE").Into(into)
+}</span>
+
+// Update returns a UpdateBuilder for this StatementBuilderType.
+func (b StatementBuilderType) Update(table string) UpdateBuilder <span class="cov8" title="1">{
+        return UpdateBuilder(b).Table(table)
+}</span>
+
+// Delete returns a DeleteBuilder for this StatementBuilderType.
+func (b StatementBuilderType) Delete(from string) DeleteBuilder <span class="cov8" title="1">{
+        return DeleteBuilder(b).From(from)
+}</span>
+
+// With returns a CommonTableExpressionsBuilder for this StatementBuilderType.
+func (b StatementBuilderType) With(cte string) CommonTableExpressionsBuilder <span class="cov8" title="1">{
+        return CommonTableExpressionsBuilder(b).Cte(cte)
+}</span>
+
+// PlaceholderFormat sets the PlaceholderFormat field for any child builders.
+func (b StatementBuilderType) PlaceholderFormat(f PlaceholderFormat) StatementBuilderType <span class="cov8" title="1">{
+        return builder.Set(b, "PlaceholderFormat", f).(StatementBuilderType)
+}</span>
+
+// Where adds WHERE expressions to the query.
+//
+// See SelectBuilder.Where for more information.
+func (b StatementBuilderType) Where(pred any, args ...any) StatementBuilderType <span class="cov8" title="1">{
+        return builder.Append(b, "WhereParts", newWherePart(pred, args...)).(StatementBuilderType)
+}</span>
+
+// StatementBuilder is a parent builder for other builders, e.g. SelectBuilder.
+//
+//nolint:gochecknoglobals // common starting point for building statements
+var StatementBuilder = StatementBuilderType(builder.EmptyBuilder).PlaceholderFormat(Question)
+
+// Select returns a new SelectBuilder, optionally setting some result columns.
+//
+// See SelectBuilder.Columns.
+func Select(columns ...string) SelectBuilder <span class="cov8" title="1">{
+        return StatementBuilder.Select(columns...)
+}</span>
+
+// Insert returns a new InsertBuilder with the given table name.
+//
+// See InsertBuilder.Into.
+func Insert(into string) InsertBuilder <span class="cov8" title="1">{
+        return StatementBuilder.Insert(into)
+}</span>
+
+// Replace returns a new InsertBuilder with the statement keyword set to
+// "REPLACE" and with the given table name.
+//
+// See InsertBuilder.Into.
+func Replace(into string) InsertBuilder <span class="cov8" title="1">{
+        return StatementBuilder.Replace(into)
+}</span>
+
+// Update returns a new UpdateBuilder with the given table name.
+//
+// See UpdateBuilder.Table.
+func Update(table string) UpdateBuilder <span class="cov8" title="1">{
+        return StatementBuilder.Update(table)
+}</span>
+
+// Delete returns a new DeleteBuilder with the given table name.
+//
+// See DeleteBuilder.Table.
+func Delete(from string) DeleteBuilder <span class="cov8" title="1">{
+        return StatementBuilder.Delete(from)
+}</span>
+
+// With returns a new CommonTableExpressionsBuilder with the given first cte name.
+//
+// See CommonTableExpressionsBuilder.Cte.
+func With(cte string) CommonTableExpressionsBuilder <span class="cov8" title="1">{
+        return StatementBuilder.With(cte)
+}</span>
+
+// WithRecursive returns a new CommonTableExpressionsBuilder with the RECURSIVE option and the given first cte name.
+//
+// See CommonTableExpressionsBuilder.Cte, CommonTableExpressionsBuilder.Recursive.
+func WithRecursive(cte string) CommonTableExpressionsBuilder <span class="cov8" title="1">{
+        return StatementBuilder.With(cte).Recursive(true)
+}</span>
+
+// Case returns a new CaseBuilder.
+// "what" represents case value.
+func Case(what ...any) CaseBuilder <span class="cov8" title="1">{
+        b := CaseBuilder(builder.EmptyBuilder)
+
+        switch len(what) </span>{
+        case 0:<span class="cov8" title="1"></span>
+        case 1:<span class="cov8" title="1">
+                b = b.what(what[0])</span>
+        default:<span class="cov8" title="1">
+                b = b.what(newPart(what[0], what[1:]...))</span>
+        }
+        <span class="cov8" title="1">return b</span>
+}
+</pre>
+		
+		<pre class="file" id="file10" style="display: none">package squirrel
+
+import (
+        "bytes"
+        "errors"
+        "fmt"
+        "sort"
+        "strconv"
+        "strings"
+
+        "github.com/lann/builder"
+)
+
+type updateData struct {
+        PlaceholderFormat PlaceholderFormat
+        Prefixes          []Sqlizer
+        Table             string
+        SetClauses        []setClause
+        From              Sqlizer
+        WhereParts        []Sqlizer
+        OrderBys          []string
+        Limit             string
+        Offset            string
+        Suffixes          []Sqlizer
+}
+
+type setClause struct {
+        column string
+        value  any
+}
+
+func (d *updateData) writePrefixes(sql *bytes.Buffer, args []any) ([]any, error) <span class="cov8" title="1">{
+        if len(d.Prefixes) == 0 </span><span class="cov8" title="1">{
+                return args, nil
+        }</span>
+
+        <span class="cov8" title="1">args, err := appendToSql(d.Prefixes, sql, " ", args)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov8" title="1">_, _ = sql.WriteString(" ")
+        return args, nil</span>
+}
+
+func buildSetClauseSQL(sc setClause) (sql string, args []any, err error) <span class="cov8" title="1">{
+        vs, ok := sc.value.(Sqlizer)
+        if !ok </span><span class="cov8" title="1">{
+                return sc.column + " = ?", []any{sc.value}, nil
+        }</span>
+
+        <span class="cov8" title="1">vsql, vargs, err := nestedToSql(vs)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">if _, isSelect := vs.(SelectBuilder); isSelect </span><span class="cov8" title="1">{
+                return fmt.Sprintf("%s = (%s)", sc.column, vsql), vargs, nil
+        }</span>
+
+        <span class="cov8" title="1">return fmt.Sprintf("%s = %s", sc.column, vsql), vargs, nil</span>
+}
+
+func (d *updateData) writeSetClauses(sql *bytes.Buffer, args []any) ([]any, error) <span class="cov8" title="1">{
+        _, _ = sql.WriteString(" SET ")
+
+        setSqls := make([]string, len(d.SetClauses))
+        for i, sc := range d.SetClauses </span><span class="cov8" title="1">{
+                setSql, setArgs, err := buildSetClauseSQL(sc)
+                if err != nil </span><span class="cov0" title="0">{
+                        return nil, err
+                }</span>
+                <span class="cov8" title="1">setSqls[i] = setSql
+                args = append(args, setArgs...)</span>
+        }
+
+        <span class="cov8" title="1">_, _ = sql.WriteString(strings.Join(setSqls, ", "))
+        return args, nil</span>
+}
+
+func (d *updateData) writeFromClause(sql *bytes.Buffer, args []any) ([]any, error) <span class="cov8" title="1">{
+        if d.From == nil </span><span class="cov8" title="1">{
+                return args, nil
+        }</span>
+
+        <span class="cov8" title="1">_, _ = sql.WriteString(" FROM ")
+        return appendToSql([]Sqlizer{d.From}, sql, "", args)</span>
+}
+
+func (d *updateData) writeWhereClause(sql *bytes.Buffer, args []any) ([]any, error) <span class="cov8" title="1">{
+        if len(d.WhereParts) == 0 </span><span class="cov8" title="1">{
+                return args, nil
+        }</span>
+
+        <span class="cov8" title="1">_, _ = sql.WriteString(" WHERE ")
+        return appendToSql(d.WhereParts, sql, " AND ", args)</span>
+}
+
+func (d *updateData) writeOrderByClause(sql *bytes.Buffer) <span class="cov8" title="1">{
+        if len(d.OrderBys) &gt; 0 </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString(" ORDER BY ")
+                _, _ = sql.WriteString(strings.Join(d.OrderBys, ", "))
+        }</span>
+}
+
+func (d *updateData) writeLimitOffset(sql *bytes.Buffer) <span class="cov8" title="1">{
+        if d.Limit != "" </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString(" LIMIT ")
+                _, _ = sql.WriteString(d.Limit)
+        }</span>
+
+        <span class="cov8" title="1">if d.Offset != "" </span><span class="cov8" title="1">{
+                _, _ = sql.WriteString(" OFFSET ")
+                _, _ = sql.WriteString(d.Offset)
+        }</span>
+}
+
+func (d *updateData) writeSuffixes(sql *bytes.Buffer, args []any) ([]any, error) <span class="cov8" title="1">{
+        if len(d.Suffixes) == 0 </span><span class="cov8" title="1">{
+                return args, nil
+        }</span>
+
+        <span class="cov8" title="1">_, _ = sql.WriteString(" ")
+        return appendToSql(d.Suffixes, sql, " ", args)</span>
+}
+
+func (d *updateData) toSqlRaw() (sqlStr string, args []any, err error) <span class="cov8" title="1">{
+        if d.Table == "" </span><span class="cov8" title="1">{
+                return "", nil, errors.New("update statements must specify a table")
+        }</span>
+        <span class="cov8" title="1">if len(d.SetClauses) == 0 </span><span class="cov8" title="1">{
+                return "", nil, errors.New("update statements must have at least one Set clause")
+        }</span>
+
+        <span class="cov8" title="1">sql := &amp;bytes.Buffer{}
+
+        if args, err = d.writePrefixes(sql, args); err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">_, _ = sql.WriteString("UPDATE ")
+        _, _ = sql.WriteString(d.Table)
+
+        if args, err = d.writeSetClauses(sql, args); err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">if args, err = d.writeFromClause(sql, args); err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">if args, err = d.writeWhereClause(sql, args); err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">d.writeOrderByClause(sql)
+        d.writeLimitOffset(sql)
+
+        if args, err = d.writeSuffixes(sql, args); err != nil </span><span class="cov0" title="0">{
+                return "", nil, err
+        }</span>
+
+        <span class="cov8" title="1">return sql.String(), args, nil</span>
+}
+
+func (d *updateData) ToSql() (sqlStr string, args []any, err error) <span class="cov8" title="1">{
+        s, a, e := d.toSqlRaw()
+        if e != nil </span><span class="cov8" title="1">{
+                return "", nil, e
+        }</span>
+        <span class="cov8" title="1">sqlStr, err = d.PlaceholderFormat.ReplacePlaceholders(s)
+        return sqlStr, a, err</span>
+}
+
+// Builder
+
+// UpdateBuilder builds SQL UPDATE statements.
+type UpdateBuilder builder.Builder
+
+func init() <span class="cov8" title="1">{ //nolint:gochecknoinits // required to register UpdateBuilder
+        builder.Register(UpdateBuilder{}, updateData{}) //nolint:exhaustruct // empty struct is fine
+}</span>
+
+// Format methods
+
+// PlaceholderFormat sets PlaceholderFormat (e.g. Question or Dollar) for the
+// query.
+func (b UpdateBuilder) PlaceholderFormat(f PlaceholderFormat) UpdateBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "PlaceholderFormat", f).(UpdateBuilder)
+}</span>
+
+// SQL methods
+
+// ToSql builds the query into a SQL string and bound args.
+func (b UpdateBuilder) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        data := builder.GetStruct(b).(updateData)
+        return data.ToSql()
+}</span>
+
+// MustSql builds the query into a SQL string and bound args.
+// It panics if there are any errors.
+func (b UpdateBuilder) MustSql() (sql string, args []any) <span class="cov8" title="1">{
+        sql, args, err := b.ToSql()
+        if err != nil </span><span class="cov8" title="1">{
+                panic(err)</span>
+        }
+        <span class="cov0" title="0">return sql, args</span>
+}
+
+// Prefix adds an expression to the beginning of the query.
+func (b UpdateBuilder) Prefix(sql string, args ...any) UpdateBuilder <span class="cov8" title="1">{
+        return b.PrefixExpr(Expr(sql, args...))
+}</span>
+
+// PrefixExpr adds an expression to the very beginning of the query.
+func (b UpdateBuilder) PrefixExpr(e Sqlizer) UpdateBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "Prefixes", e).(UpdateBuilder)
+}</span>
+
+// Table sets the table to be updated.
+func (b UpdateBuilder) Table(table string) UpdateBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "Table", table).(UpdateBuilder)
+}</span>
+
+// Set adds SET clauses to the query.
+func (b UpdateBuilder) Set(column string, value any) UpdateBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "SetClauses", setClause{column: column, value: value}).(UpdateBuilder)
+}</span>
+
+// SetMap is a convenience method which calls .Set for each key/value pair in clauses.
+func (b UpdateBuilder) SetMap(clauses map[string]any) UpdateBuilder <span class="cov8" title="1">{
+        keys := make([]string, len(clauses))
+        i := 0
+        for key := range clauses </span><span class="cov8" title="1">{
+                keys[i] = key
+                i++
+        }</span>
+        <span class="cov8" title="1">sort.Strings(keys)
+        for _, key := range keys </span><span class="cov8" title="1">{
+                val := clauses[key]
+                b = b.Set(key, val)
+        }</span>
+        <span class="cov8" title="1">return b</span>
+}
+
+// From adds FROM clause to the query
+// FROM is valid construct in postgresql only.
+func (b UpdateBuilder) From(from string) UpdateBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "From", newPart(from)).(UpdateBuilder)
+}</span>
+
+// FromSelect sets a subquery into the FROM clause of the query.
+func (b UpdateBuilder) FromSelect(from SelectBuilder, alias string) UpdateBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "From", Alias(from, alias)).(UpdateBuilder)
+}</span>
+
+// Where adds WHERE expressions to the query.
+//
+// See SelectBuilder.Where for more information.
+func (b UpdateBuilder) Where(pred any, args ...any) UpdateBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "WhereParts", newWherePart(pred, args...)).(UpdateBuilder)
+}</span>
+
+// OrderBy adds ORDER BY expressions to the query.
+func (b UpdateBuilder) OrderBy(orderBys ...string) UpdateBuilder <span class="cov8" title="1">{
+        return builder.Extend(b, "OrderBys", orderBys).(UpdateBuilder)
+}</span>
+
+// Limit sets a LIMIT clause on the query.
+func (b UpdateBuilder) Limit(limit uint64) UpdateBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "Limit", strconv.FormatUint(limit, 10)).(UpdateBuilder)
+}</span>
+
+// Offset sets a OFFSET clause on the query.
+func (b UpdateBuilder) Offset(offset uint64) UpdateBuilder <span class="cov8" title="1">{
+        return builder.Set(b, "Offset", strconv.FormatUint(offset, 10)).(UpdateBuilder)
+}</span>
+
+// Suffix adds an expression to the end of the query.
+func (b UpdateBuilder) Suffix(sql string, args ...any) UpdateBuilder <span class="cov8" title="1">{
+        return b.SuffixExpr(Expr(sql, args...))
+}</span>
+
+// toSqlRaw builds SQL with raw placeholders ("?") without applying PlaceholderFormat.
+func (b UpdateBuilder) toSqlRaw() (sql string, args []any, err error) <span class="cov8" title="1">{
+        data := builder.GetStruct(b).(updateData)
+        return data.toSqlRaw()
+}</span>
+
+// SuffixExpr adds an expression to the end of the query.
+func (b UpdateBuilder) SuffixExpr(e Sqlizer) UpdateBuilder <span class="cov8" title="1">{
+        return builder.Append(b, "Suffixes", e).(UpdateBuilder)
+}</span>
+</pre>
+		
+		<pre class="file" id="file11" style="display: none">package squirrel
+
+import (
+        "fmt"
+)
+
+type wherePart part
+
+func newWherePart(pred any, args ...any) Sqlizer <span class="cov8" title="1">{
+        return &amp;wherePart{pred: pred, args: args}
+}</span>
+
+func (p wherePart) ToSql() (sql string, args []any, err error) <span class="cov8" title="1">{
+        switch pred := p.pred.(type) </span>{
+        case nil:<span class="cov8" title="1"></span>
+                // no-op
+        case rawSqlizer:<span class="cov8" title="1">
+                return pred.toSqlRaw()</span>
+        case Sqlizer:<span class="cov8" title="1">
+                return pred.ToSql()</span>
+        case map[string]any:<span class="cov8" title="1">
+                return Eq(pred).ToSql()</span>
+        case string:<span class="cov8" title="1">
+                sql = pred
+                args = p.args</span>
+        default:<span class="cov8" title="1">
+                err = fmt.Errorf("expected string-keyed map or string, not %T", pred)</span>
+        }
+        <span class="cov8" title="1">return</span>
+}
+</pre>
+		
+		</div>
+	</body>
+	<script>
+	(function() {
+		var files = document.getElementById('files');
+		var visible;
+		files.addEventListener('change', onChange, false);
+		function select(part) {
+			if (visible)
+				visible.style.display = 'none';
+			visible = document.getElementById(part);
+			if (!visible)
+				return;
+			files.value = part;
+			visible.style.display = 'block';
+			location.hash = part;
+		}
+		function onChange() {
+			select(files.value);
+			window.scrollTo(0, 0);
+		}
+		if (location.hash != "") {
+			select(location.hash.substr(1));
+		}
+		if (!visible) {
+			select("file0");
+		}
+	})();
+	</script>
+</html>
